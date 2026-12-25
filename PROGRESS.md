@@ -9,7 +9,7 @@
 | M0 | 仓库骨架、工程规范与真机只读探测（确认字体布局、主题覆盖、元模块行为） | 已完成 |
 | M1 | 最小 Systemless 挂载验证：单文件覆盖、撤销、重启生效与显示验收 | 已完成 |
 | M2 | Android 客户端基础：字体导入、元数据解析与实时预览 | 已完成 |
-| M3 | 方案发布与恢复：独立暂存、完整校验、字重映射、重启生效与系统字体恢复 | 下一阶段 · 待开始 |
+| M3 | 方案发布与恢复：独立暂存、完整校验、字重映射、重启生效与系统字体恢复 | 工程实现与离线全量验收已完成 · 待真机刷入模块与重启实测 |
 | M4 | 稳定性验收：异常处理、配置指纹变化复扫、完整真机验证与发布准备 | 待开始 |
 
 ## M0 已完成 · 仓库骨架与真机只读探测
@@ -51,6 +51,18 @@
 - **真机实测发现并修复的 4 项问题**：① 预览深色前景色与行高修正；② `libsu` 缓存非 Root Shell 导致授权后刷新失效，改为丢弃非 Root 缓存 Shell 再获取；③ 空态卡片改为全宽，未授权时 `hyperfonts-ctl` 状态按未知口径展示；④ Hybrid Mount 配置文件实际为连字符路径 `/data/adb/hybrid-mount/config.toml`（保留 `/data/adb/hybrid_mount/config.toml` 作为只读回退）。
 - 基于 M1 已验证的 VFS 后端与 `post-fs-data` 发布机制，客户端与 `hyperfonts-ctl` 的暂存/发布/撤销交互边界已按白名单只读契约落地；继续保留 M1 未知项待后续阶段实测。
 
+## M3 进展 · 方案发布与恢复
+
+- **M3-1 模块侧（`module/`）**：`hyperfonts-ctl` 新增只读 `preflight`（10 键：主题覆盖、配置指纹、原始 XML 快照就绪态等）、多文件原子暂存 `stage-bundle`（1–16 条目，支持字体 + `system_ext/etc/*.xml`、主题覆盖阻断、指纹校验、失败清理），以及开机 `post-fs-data` 挂载前自动采集 `boot_config_fingerprint.env` 与 `baseline_xml/` 快照并拒绝指纹变更后的过期 release。
+- **M3-2 方案与配置副本引擎（`com.hyper.fonts.scheme`）**：实现 `WeightMappingEngine`（保持默认 / 简单偏移 / 专业分档单调性校验与 `fvar.wght` 轴范围约束）、`HyperFontXmlGenerator`（安全 `DocumentBuilderFactory` 禁 DOCTYPE/XXE，仅改写 `MiSansVF_Overlay.ttf` / `MiSansVF.ttf` 的 `wght` `stylevalue` 并字节级保留注释/其他家族/别名/生僻字/等宽/Emoji 与 DOM 一致性复核）与 `DeploymentPlanValidator`（同名覆盖仅允许 TTF、区分旧版模块缺失 `preflight` 与主题覆盖阻断）。
+- **M3-3 受限网关与发布协调器（`com.hyper.fonts.ctl` / `FontSchemePublisher`）**：扩展 `preflight` / `record-baseline` / `stage-bundle` / 固定路径原始 XML 读取，落地 `FontSchemePublisher`（端到端校验→临时目录生成 XML→暂存→提交 `pending`→自动清理临时文件，绝不自动重启）及重启后 CLI + 非 Root 文件 SHA-256 核验（不依赖 `dumpsys font`）。
+- **M3-4 Miuix 界面闭环（`app/ui`）**：预览页接入字重映射三模式编辑、前置检查与保存/撤销；模块状态页接入前置检查明细、基线复扫、撤销待生效、重启后非 Root 核验及恢复系统默认/回退上一份已验证方案的二次确认流程。
+- **M3-5 开发机辅助工具（`tools/`）**：新增 `tools/font_inspector.py`（基于 `fontTools` 的 `inspect` / `instantiate` / `check-xml` 离线校验与可变字体实例化工具）及单测。
+- **验收状态**：
+  - 全量离线单测通过（共 122 项：`module/` 23 + `probe/` 28 + `tools/` 8 + `:app:testDebugUnitTest` 63，无失败），`:app:assembleDebug`、`:app:assembleRelease`（含 R8 混淆、资源压缩与 `lintVitalRelease`）及 `local/dist/hyperfonts-m3.zip`（11,096 B）构建打包通过。
+  - 小米 17 Pro Max 真机安装 Debug APK 只读验看通过：冷启动不请求 Root，模块状态页与预览页字重映射/发布卡片排版清晰，面对设备上既有 M1 禁用模块能准确阻断并提示升级至 M3 模块（已修复初版将 `preflight == null` 误报为主题覆盖的缺陷）。
+  - **待真机实测（需重启窗口）**：在 SukiSU Ultra 中刷入 `local/dist/hyperfonts-m3.zip` 并启用模块后，实测 M3 完整闭环（记录基线与 XML 快照、保存带字重映射 XML 副本的方案、重启前撤销、重启后非 Root 核验与 HyperOS 粗细滑块联动、恢复系统默认与回退上一份已验证方案）。
+
 ## 已完成决策
 
 - 包名 / Application ID / Namespace：`com.hyper.fonts`。
@@ -85,5 +97,6 @@
 
 ### 后续阶段
 
-- [ ] M3 按需推进 `tools/` 开发机 FontTools 辅助工具，并落地独立暂存、完整校验、字重映射、重启生效与系统字体恢复。
-- [ ] M3/M4 实测主题覆盖优先级、粗细滑块与可变字体 `wght` 联动、配置副本挂载与回退、非 VFS 绕过 `kernel_umount` 兼容性，以及暂存异常注入与配置指纹变化复扫。
+- [x] M3 代码与工具实现、全量离线验收与打包（`module/` 原子暂存与开机快照、`com.hyper.fonts.scheme` 方案与 XML 副本引擎、`FontSchemePublisher` 与受限网关、Miuix 界面闭环、`tools/font_inspector.py`，122 项离线单测与 Debug/Release/M3 模块包通过）。
+- [ ] M3 真机刷入 `hyperfonts-m3.zip` 与重启闭环实测：记录基线与 XML 快照、保存带字重映射 XML 副本的方案、重启前撤销、重启后非 Root 核验与 HyperOS 粗细滑块联动、恢复系统默认与回退上一份已验证方案。
+- [ ] M4 稳定性与异常注入验收：主题覆盖优先级、配置指纹变化复扫、暂存异常注入、非 VFS 绕过 `kernel_umount` 兼容性及完整真机验证与发布准备。
