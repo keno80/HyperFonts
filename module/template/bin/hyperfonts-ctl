@@ -82,6 +82,20 @@ sha256_of() {
     fi
 }
 
+sha256_stdin() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        hf_out=$(sha256sum 2>/dev/null) || return 1
+        set -- $hf_out
+        printf '%s\n' "$1"
+    elif command -v openssl >/dev/null 2>&1; then
+        hf_out=$(openssl dgst -r -sha256 2>/dev/null) || return 1
+        set -- $hf_out
+        printf '%s\n' "$1"
+    else
+        return 1
+    fi
+}
+
 size_of() {
     hf_out=$(wc -c < "$1" 2>/dev/null) || return 1
     set -- $hf_out
@@ -124,6 +138,13 @@ is_font_target() {
     esac
 }
 
+is_xml_target() {
+    case "$(lower_of "$1")" in
+        *.xml) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 sfnt_magic_ok() {
     hf_hex=$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \t\n') || return 1
     case "$(lower_of "$hf_hex")" in
@@ -132,7 +153,20 @@ sfnt_magic_ok() {
     esac
 }
 
-check_free_space() {
+xml_sanity_ok() {
+    hf_xml_file=$1
+    [ -s "$hf_xml_file" ] || return 1
+    hf_raw=$(size_of "$hf_xml_file") || return 1
+    hf_clean=$(tr -d '\000' < "$hf_xml_file" | wc -c) || return 1
+    set -- $hf_clean
+    hf_clean_bytes=$1
+    [ "$hf_raw" = "$hf_clean_bytes" ] || return 1
+    grep -q '<familyset' "$hf_xml_file" 2>/dev/null || return 1
+    grep -q '</familyset>' "$hf_xml_file" 2>/dev/null || return 1
+    return 0
+}
+
+check_free_space_bytes() {
     command -v df >/dev/null 2>&1 || return 0
     # Android toybox df -k may wrap long filesystem paths onto a second line;
     # the third column from the end of the last line is always Available KB.
@@ -140,14 +174,18 @@ check_free_space() {
     case "$hf_avail" in
         ""|*[!0-9]*) return 0 ;;
     esac
-    hf_size=$(size_of "$1") || return 1
-    hf_need=$((hf_size / 1024 + 4096))
+    hf_need=$(( $1 / 1024 + 4096 ))
     if [ "$hf_avail" -le "$hf_need" ]; then
         printf 'ERROR: insufficient free space in %s (avail=%s KB, need>%s KB)\n' \
             "$STATE_DIR" "$hf_avail" "$hf_need" >&2
         return 1
     fi
     return 0
+}
+
+check_free_space() {
+    hf_size=$(size_of "$1") || return 1
+    check_free_space_bytes "$hf_size"
 }
 
 set_error() {
@@ -159,14 +197,26 @@ write_release_env() {
     hf_id=$2
     hf_kind=$3
     hf_token=$4
+    hf_extra_fp=${5:-}
     hf_msha=$(sha256_of "$hf_dir/manifest.tsv") || return 1
-    atomic_write_file "$hf_dir/release.env" <<EOF
+    if [ -n "$hf_extra_fp" ]; then
+        atomic_write_file "$hf_dir/release.env" <<EOF
+RELEASE_ID=$hf_id
+KIND=$hf_kind
+CREATED_AT=$(timestamp)
+MANIFEST_SHA256=$hf_msha
+TOKEN=$hf_token
+CONFIG_FINGERPRINT=$hf_extra_fp
+EOF
+    else
+        atomic_write_file "$hf_dir/release.env" <<EOF
 RELEASE_ID=$hf_id
 KIND=$hf_kind
 CREATED_AT=$(timestamp)
 MANIFEST_SHA256=$hf_msha
 TOKEN=$hf_token
 EOF
+    fi
 }
 
 write_active() {
@@ -255,6 +305,114 @@ map_verify_path() {
     esac
 }
 
+# Read-only theme override detection. Sets:
+#   HF_THEME_EXISTS, HF_THEME_FONTS_DIR, HF_THEME_WEBVIEW_DIR,
+#   HF_WEBVIEW_ROBOTO_TARGET, HF_MISANS_OVERLAY_TARGET.
+detect_theme_override() {
+    hf_theme_fonts=$(safe_sys_path /data/system/theme/fonts)
+    hf_theme_webview=$(safe_sys_path /data/system/fonts/theme_webview)
+    HF_THEME_FONTS_DIR=0
+    [ -d "$hf_theme_fonts" ] && HF_THEME_FONTS_DIR=1
+    HF_THEME_WEBVIEW_DIR=0
+    [ -d "$hf_theme_webview" ] && HF_THEME_WEBVIEW_DIR=1
+    # theme_webview is resident even on a clean default font state; only an
+    # explicit theme/fonts dir or a symlink into /data/system/theme/ counts.
+    HF_THEME_EXISTS=$HF_THEME_FONTS_DIR
+
+    hf_webview_roboto=$(safe_sys_path /data/system/fonts/theme_webview/Roboto-Regular.ttf)
+    HF_WEBVIEW_ROBOTO_TARGET=absent
+    if [ -L "$hf_webview_roboto" ]; then
+        HF_WEBVIEW_ROBOTO_TARGET=$(readlink "$hf_webview_roboto" 2>/dev/null) || HF_WEBVIEW_ROBOTO_TARGET=unknown
+        [ -n "$HF_WEBVIEW_ROBOTO_TARGET" ] || HF_WEBVIEW_ROBOTO_TARGET=unknown
+    elif [ -f "$hf_webview_roboto" ]; then
+        HF_WEBVIEW_ROBOTO_TARGET=not_symlink
+    fi
+    case "$HF_WEBVIEW_ROBOTO_TARGET" in
+        */data/system/theme/*) HF_THEME_EXISTS=1 ;;
+    esac
+
+    hf_overlay=$(safe_sys_path /system/fonts/MiSansVF_Overlay.ttf)
+    if [ -L "$hf_overlay" ]; then
+        HF_MISANS_OVERLAY_TARGET=$(readlink "$hf_overlay" 2>/dev/null) || HF_MISANS_OVERLAY_TARGET=unknown
+        [ -n "$HF_MISANS_OVERLAY_TARGET" ] || HF_MISANS_OVERLAY_TARGET=unknown
+    elif [ -f "$hf_overlay" ]; then
+        HF_MISANS_OVERLAY_TARGET=not_symlink
+    else
+        HF_MISANS_OVERLAY_TARGET=absent
+    fi
+    case "$HF_MISANS_OVERLAY_TARGET" in
+        */data/system/theme/*) HF_THEME_EXISTS=1 ;;
+    esac
+    return 0
+}
+
+config_fingerprint_line() {
+    hf_full=$(safe_sys_path "$1")
+    hf_sha=absent
+    if [ -f "$hf_full" ]; then
+        hf_sha=$(sha256_of "$hf_full") || hf_sha=absent
+    fi
+    printf '%s=%s\n' "$1" "$hf_sha"
+}
+
+# Prints `absent` when none of the four HyperOS font config files exist,
+# otherwise the SHA-256 of the normalized four-line <path>=<sha256> block.
+compute_config_fingerprint() {
+    hf_l1=$(config_fingerprint_line /system_ext/etc/hyper_fonts.xml) || return 1
+    hf_l2=$(config_fingerprint_line /system_ext/etc/hyper_font_fallback.xml) || return 1
+    hf_l3=$(config_fingerprint_line /product/etc/mi_fonts_customization.xml) || return 1
+    hf_l4=$(config_fingerprint_line /product/etc/misans_variable_fonts.xml) || return 1
+    hf_norm=$(printf '%s\n%s\n%s\n%s\n' "$hf_l1" "$hf_l2" "$hf_l3" "$hf_l4")
+    if ! printf '%s\n' "$hf_norm" | grep -qv '=absent$'; then
+        printf 'absent\n'
+        return 0
+    fi
+    printf '%s\n' "$hf_norm" | sha256_stdin
+}
+
+# When an active XML overlay exists, prefer the real pre-mount partition
+# fingerprint recorded at boot over the live (possibly overlaid) sysroot.
+effective_config_fingerprint() {
+    hf_boot_fp=
+    if [ -d "$MOD_DIR/system/system_ext/etc" ]; then
+        hf_boot_fp=$(env_get "$RUNTIME_DIR/boot_config_fingerprint.env" CONFIG_FINGERPRINT) || hf_boot_fp=
+    fi
+    case "$hf_boot_fp" in
+        ""|absent) compute_config_fingerprint ;;
+        *) printf '%s\n' "$hf_boot_fp" ;;
+    esac
+}
+
+# Cache the original system XML files before any module overlay is mounted.
+snapshot_system_xml() {
+    hf_x1=$(safe_sys_path /system_ext/etc/hyper_fonts.xml)
+    hf_x2=$(safe_sys_path /system_ext/etc/hyper_font_fallback.xml)
+    [ -f "$hf_x1" ] || [ -f "$hf_x2" ] || return 0
+    hf_snap_dir="$STATE_DIR/baseline_xml"
+    hf_snap_fp=
+    if [ -f "$hf_snap_dir/fingerprint.env" ]; then
+        hf_snap_fp=$(env_get "$hf_snap_dir/fingerprint.env" CONFIG_FINGERPRINT) || hf_snap_fp=
+    fi
+    hf_cur_fp=$(effective_config_fingerprint) || return 1
+    if [ -n "$hf_snap_fp" ] && [ "$hf_snap_fp" = "$hf_cur_fp" ]; then
+        return 0
+    fi
+    mkdir -p "$hf_snap_dir" || return 1
+    for hf_pair in "$hf_x1|hyper_fonts.xml" "$hf_x2|hyper_font_fallback.xml"; do
+        hf_src=${hf_pair%%|*}
+        hf_name=${hf_pair##*|}
+        if [ -f "$hf_src" ]; then
+            atomic_write_file "$hf_snap_dir/$hf_name" < "$hf_src" || return 1
+        else
+            rm -f "$hf_snap_dir/$hf_name"
+        fi
+    done
+    atomic_write_file "$hf_snap_dir/fingerprint.env" <<EOF
+CONFIG_FINGERPRINT=$hf_cur_fp
+CAPTURED_AT=$(timestamp)
+EOF
+}
+
 cmd_init() {
     ensure_dirs || return 1
     if [ ! -f "$STATE_FILES_DIR/active.env" ]; then
@@ -285,40 +443,7 @@ cmd_record_baseline() {
     esac
     ensure_dirs || return 1
 
-    hf_theme_fonts=$(safe_sys_path /data/system/theme/fonts)
-    hf_theme_webview=$(safe_sys_path /data/system/fonts/theme_webview)
-    hf_fonts_dir_flag=0
-    [ -d "$hf_theme_fonts" ] && hf_fonts_dir_flag=1
-    hf_webview_dir_flag=0
-    [ -d "$hf_theme_webview" ] && hf_webview_dir_flag=1
-    # theme_webview is resident even on a clean default font state; only an
-    # explicit theme/fonts dir or a symlink into /data/system/theme/ counts.
-    hf_theme_exists=$hf_fonts_dir_flag
-
-    hf_webview_roboto=$(safe_sys_path /data/system/fonts/theme_webview/Roboto-Regular.ttf)
-    hf_webview_roboto_target=absent
-    if [ -L "$hf_webview_roboto" ]; then
-        hf_webview_roboto_target=$(readlink "$hf_webview_roboto" 2>/dev/null) || hf_webview_roboto_target=unknown
-        [ -n "$hf_webview_roboto_target" ] || hf_webview_roboto_target=unknown
-    elif [ -f "$hf_webview_roboto" ]; then
-        hf_webview_roboto_target=not_symlink
-    fi
-    case "$hf_webview_roboto_target" in
-        */data/system/theme/*) hf_theme_exists=1 ;;
-    esac
-
-    hf_overlay=$(safe_sys_path /system/fonts/MiSansVF_Overlay.ttf)
-    if [ -L "$hf_overlay" ]; then
-        hf_target=$(readlink "$hf_overlay" 2>/dev/null) || hf_target=unknown
-        [ -n "$hf_target" ] || hf_target=unknown
-    elif [ -f "$hf_overlay" ]; then
-        hf_target=not_symlink
-    else
-        hf_target=absent
-    fi
-    case "$hf_target" in
-        */data/system/theme/*) hf_theme_exists=1 ;;
-    esac
+    detect_theme_override
 
     hf_prod=$(safe_sys_path /product/fonts/MiSansVF.ttf)
     if [ -f "$hf_prod" ]; then
@@ -326,8 +451,9 @@ cmd_record_baseline() {
     else
         hf_prod_sha=unknown
     fi
+    hf_cfg_fp=$(compute_config_fingerprint) || return 1
 
-    if [ "$hf_theme_exists" = 1 ] || [ "$hf_mode" = theme_override ]; then
+    if [ "$HF_THEME_EXISTS" = 1 ] || [ "$hf_mode" = theme_override ]; then
         hf_kind=current_visible
     elif [ "$hf_mode" = default ]; then
         hf_kind=factory_baseline
@@ -339,16 +465,270 @@ cmd_record_baseline() {
 RECORDED_AT=$(timestamp)
 MODE=$hf_mode
 BASELINE_KIND=$hf_kind
-THEME_DIR_EXISTS=$hf_theme_exists
-THEME_FONTS_DIR_EXISTS=$hf_fonts_dir_flag
-THEME_WEBVIEW_DIR_EXISTS=$hf_webview_dir_flag
-THEME_WEBVIEW_ROBOTO_TARGET=$hf_webview_roboto_target
-MISANS_OVERLAY_TARGET=$hf_target
+THEME_DIR_EXISTS=$HF_THEME_EXISTS
+THEME_FONTS_DIR_EXISTS=$HF_THEME_FONTS_DIR
+THEME_WEBVIEW_DIR_EXISTS=$HF_THEME_WEBVIEW_DIR
+THEME_WEBVIEW_ROBOTO_TARGET=$HF_WEBVIEW_ROBOTO_TARGET
+MISANS_OVERLAY_TARGET=$HF_MISANS_OVERLAY_TARGET
 PRODUCT_MISANSVF_SHA256=$hf_prod_sha
 SYS_ROOT=$SYS_ROOT
 MOUNTS_FILE=$MOUNTS_FILE
+CONFIG_FINGERPRINT=$hf_cfg_fp
 EOF
+    if [ ! -d "$MOD_DIR/system/system_ext/etc" ]; then
+        snapshot_system_xml || return 1
+    fi
     printf 'BASELINE_RECORDED kind=%s\n' "$hf_kind"
+    return 0
+}
+
+# Strictly read-only preflight report; never writes state or touches $MOD_DIR.
+cmd_preflight() {
+    [ $# -eq 0 ] || {
+        printf 'ERROR: unexpected argument: %s\n' "$1" >&2
+        return 1
+    }
+    detect_theme_override
+
+    hf_prod=$(safe_sys_path /product/fonts/MiSansVF.ttf)
+    hf_prod_sha=unknown
+    if [ -f "$hf_prod" ]; then
+        hf_prod_sha=$(sha256_of "$hf_prod") || hf_prod_sha=unknown
+    fi
+
+    hf_cfg_fp=$(effective_config_fingerprint) || return 1
+    hf_base_fp=$(env_get "$STATE_FILES_DIR/baseline.env" CONFIG_FINGERPRINT) || hf_base_fp=absent
+    [ -n "$hf_base_fp" ] || hf_base_fp=absent
+    if [ "$hf_base_fp" = absent ]; then
+        hf_cfg_status=no_baseline
+    elif [ "$hf_base_fp" = "$hf_cfg_fp" ]; then
+        hf_cfg_status=match
+    else
+        hf_cfg_status=changed
+    fi
+
+    hf_xml_ready=0
+    if [ -s "$STATE_DIR/baseline_xml/hyper_fonts.xml" ] && \
+       [ -s "$STATE_DIR/baseline_xml/hyper_font_fallback.xml" ]; then
+        hf_xml_ready=1
+    fi
+
+    hf_disabled=0
+    if [ -f "$MOD_DIR/disable" ] || [ -f "$MOD_DIR/remove" ]; then
+        hf_disabled=1
+    fi
+
+    printf 'theme_override=%s\n' "$HF_THEME_EXISTS"
+    printf 'theme_fonts_dir=%s\n' "$HF_THEME_FONTS_DIR"
+    printf 'theme_webview_target=%s\n' "$HF_WEBVIEW_ROBOTO_TARGET"
+    printf 'misans_overlay_target=%s\n' "$HF_MISANS_OVERLAY_TARGET"
+    printf 'product_misansvf_sha256=%s\n' "$hf_prod_sha"
+    printf 'config_fingerprint=%s\n' "$hf_cfg_fp"
+    printf 'baseline_config_fingerprint=%s\n' "$hf_base_fp"
+    printf 'config_fingerprint_status=%s\n' "$hf_cfg_status"
+    printf 'baseline_xml_ready=%s\n' "$hf_xml_ready"
+    printf 'module_disabled=%s\n' "$hf_disabled"
+    return 0
+}
+
+cmd_stage_bundle() {
+    hf_id=
+    hf_arg_fp=
+    hf_entries=0
+    hf_entry_targets=
+    hf_entry_sources=
+    hf_entry_shas=
+    hf_entry_sizes=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --id)
+                [ $# -ge 2 ] || { printf 'ERROR: --id requires a value\n' >&2; return 1; }
+                hf_id=$2
+                shift 2
+                ;;
+            --config-fingerprint)
+                [ $# -ge 2 ] || { printf 'ERROR: --config-fingerprint requires a value\n' >&2; return 1; }
+                hf_arg_fp=$2
+                shift 2
+                ;;
+            --entry)
+                [ $# -ge 4 ] || {
+                    printf 'ERROR: --entry requires <target> <source> <sha256>\n' >&2
+                    return 1
+                }
+                hf_entries=$((hf_entries + 1))
+                if [ "$hf_entries" -gt 16 ]; then
+                    printf 'ERROR: too many entries (max 16)\n' >&2
+                    return 1
+                fi
+                hf_entry_targets="$hf_entry_targets$2
+"
+                hf_entry_sources="$hf_entry_sources$3
+"
+                hf_entry_shas="$hf_entry_shas$4
+"
+                shift 4
+                ;;
+            *)
+                printf 'ERROR: unexpected argument: %s\n' "$1" >&2
+                return 1
+                ;;
+        esac
+    done
+    [ "$hf_entries" -ge 1 ] || {
+        printf 'ERROR: at least one --entry is required\n' >&2
+        return 1
+    }
+    [ -n "$hf_id" ] || hf_id="bundle-$(timestamp)"
+    valid_id "$hf_id" || { printf 'ERROR: invalid release id: %s\n' "$hf_id" >&2; return 1; }
+
+    detect_theme_override
+    if [ "$HF_THEME_EXISTS" = 1 ]; then
+        printf 'ERROR: theme override active; refusing to stage bundle\n' >&2
+        return 1
+    fi
+
+    hf_bundle_fp=none
+    if [ -n "$hf_arg_fp" ]; then
+        hf_bundle_fp=$(lower_of "$hf_arg_fp")
+        case "$hf_bundle_fp" in
+            *[!0-9a-f]*) printf 'ERROR: invalid --config-fingerprint hex\n' >&2; return 1 ;;
+        esac
+        if [ "${#hf_bundle_fp}" -ne 64 ]; then
+            printf 'ERROR: --config-fingerprint must be 64 hex characters\n' >&2
+            return 1
+        fi
+        hf_cur_fp=$(effective_config_fingerprint) || return 1
+        if [ "$hf_cur_fp" != absent ] && [ "$hf_cur_fp" != "$hf_bundle_fp" ]; then
+            printf 'ERROR: config fingerprint mismatch\n' >&2
+            return 1
+        fi
+    fi
+
+    hf_seen_targets=
+    hf_total_bytes=0
+    hf_manifest_lines=
+    hf_i=1
+    while [ "$hf_i" -le "$hf_entries" ]; do
+        hf_target=$(printf '%s\n' "$hf_entry_targets" | sed -n "${hf_i}p")
+        hf_source=$(printf '%s\n' "$hf_entry_sources" | sed -n "${hf_i}p")
+        hf_expect=$(printf '%s\n' "$hf_entry_shas" | sed -n "${hf_i}p")
+        if ! valid_target "$hf_target"; then
+            printf 'ERROR: target not allowed by whitelist: %s\n' "$hf_target" >&2
+            return 1
+        fi
+        hf_rel_dir=$HF_REL_DIR
+        if [ -n "$hf_seen_targets" ] && \
+           printf '%s\n' "$hf_seen_targets" | grep -Fxq -- "$hf_target"; then
+            printf 'ERROR: duplicate target in bundle: %s\n' "$hf_target" >&2
+            return 1
+        fi
+        hf_seen_targets="$hf_seen_targets$hf_target
+"
+        if [ ! -f "$hf_source" ] || [ ! -r "$hf_source" ] || [ ! -s "$hf_source" ]; then
+            printf 'ERROR: source must be a readable non-empty regular file: %s\n' "$hf_source" >&2
+            return 1
+        fi
+        hf_expect=$(lower_of "$hf_expect")
+        case "$hf_expect" in
+            *[!0-9a-f]*) printf 'ERROR: invalid --entry sha256 hex\n' >&2; return 1 ;;
+        esac
+        if [ "${#hf_expect}" -ne 64 ]; then
+            printf 'ERROR: --entry sha256 must be 64 hex characters\n' >&2
+            return 1
+        fi
+        hf_src_sha=$(sha256_of "$hf_source") || return 1
+        hf_src_size=$(size_of "$hf_source") || return 1
+        if [ "$hf_src_sha" != "$hf_expect" ]; then
+            printf 'ERROR: source sha256 does not match --entry sha256: %s\n' "$hf_target" >&2
+            return 1
+        fi
+        hf_kind=file
+        if is_font_target "$hf_target"; then
+            sfnt_magic_ok "$hf_source" || {
+                printf 'ERROR: invalid SFNT magic for font target: %s\n' "$hf_source" >&2
+                return 1
+            }
+            hf_kind=font
+        elif is_xml_target "$hf_target"; then
+            case "$hf_target" in
+                system/system_ext/etc/*) ;;
+                *) printf 'ERROR: xml target must be under system/system_ext/etc/: %s\n' "$hf_target" >&2; return 1 ;;
+            esac
+            xml_sanity_ok "$hf_source" || {
+                printf 'ERROR: invalid XML content: %s\n' "$hf_source" >&2
+                return 1
+            }
+            hf_kind=xml
+        fi
+        hf_total_bytes=$((hf_total_bytes + hf_src_size))
+        hf_entry_sizes="$hf_entry_sizes$hf_src_size
+"
+        hf_manifest_lines="$hf_manifest_lines$(printf '%s\t%s\t%s\t%s' \
+            "$hf_target" "$hf_src_sha" "$hf_src_size" "$hf_kind")
+"
+        hf_i=$((hf_i + 1))
+    done
+
+    check_free_space_bytes "$hf_total_bytes" || return 1
+    ensure_dirs || return 1
+    hf_stage="$STAGING_DIR/$hf_id"
+    if [ -e "$hf_stage" ]; then
+        printf 'ERROR: staging id already exists: %s\n' "$hf_id" >&2
+        return 1
+    fi
+    hf_stage_fail() {
+        rm -rf "$hf_stage" 2>/dev/null
+        printf 'ERROR: %s\n' "$1" >&2
+        return 1
+    }
+    mkdir -p "$hf_stage" || return 1
+
+    hf_i=1
+    while [ "$hf_i" -le "$hf_entries" ]; do
+        hf_target=$(printf '%s\n' "$hf_entry_targets" | sed -n "${hf_i}p")
+        hf_source=$(printf '%s\n' "$hf_entry_sources" | sed -n "${hf_i}p")
+        hf_expect=$(printf '%s\n' "$hf_entry_shas" | sed -n "${hf_i}p")
+        hf_expect=$(lower_of "$hf_expect")
+        hf_expect_size=$(printf '%s\n' "$hf_entry_sizes" | sed -n "${hf_i}p")
+        valid_target "$hf_target" || { hf_stage_fail "invalid target: $hf_target"; return 1; }
+        hf_rel_dir=$HF_REL_DIR
+        mkdir -p "$hf_stage/payload/$hf_rel_dir" || { hf_stage_fail "failed to create staging dir"; return 1; }
+        cp -L "$hf_source" "$hf_stage/payload/$hf_target" || {
+            hf_stage_fail "failed to copy source into staging"
+            return 1
+        }
+        hf_dst="$hf_stage/payload/$hf_target"
+        hf_dst_sha=$(sha256_of "$hf_dst") || { hf_stage_fail "failed to hash staged copy"; return 1; }
+        hf_dst_size=$(size_of "$hf_dst") || { hf_stage_fail "failed to size staged copy"; return 1; }
+        if [ "$hf_dst_sha" != "$hf_expect" ] || [ "$hf_dst_size" != "$hf_expect_size" ]; then
+            hf_stage_fail "staged copy differs from source: $hf_target"
+            return 1
+        fi
+        if is_font_target "$hf_target" && ! sfnt_magic_ok "$hf_dst"; then
+            hf_stage_fail "staged font failed SFNT magic check: $hf_target"
+            return 1
+        fi
+        if is_xml_target "$hf_target" && ! xml_sanity_ok "$hf_dst"; then
+            hf_stage_fail "staged XML failed sanity check: $hf_target"
+            return 1
+        fi
+        hf_i=$((hf_i + 1))
+    done
+
+    printf '%s' "$hf_manifest_lines" > "$hf_stage/manifest.tsv" || {
+        hf_stage_fail "failed to write manifest"
+        return 1
+    }
+    verify_manifest "$hf_stage/manifest.tsv" "$hf_stage/payload" || {
+        hf_stage_fail "staged manifest verification failed"
+        return 1
+    }
+    write_release_env "$hf_stage" "$hf_id" bundle none "$hf_bundle_fp" || {
+        hf_stage_fail "failed to write release env"
+        return 1
+    }
+    printf 'STAGED_BUNDLE id=%s entries=%s\n' "$hf_id" "$hf_entries"
     return 0
 }
 
@@ -593,6 +973,15 @@ cmd_promote_pending() {
         printf 'SKIPPED module_disabled\n'
         return 0
     fi
+    ensure_dirs || return 1
+    # post-fs-data runs before the metainstall mounts this module's files:
+    # capture the real pre-mount partition fingerprint and original XML copies.
+    hf_boot_fp=$(compute_config_fingerprint) || return 1
+    atomic_write_file "$RUNTIME_DIR/boot_config_fingerprint.env" <<EOF || return 1
+CONFIG_FINGERPRINT=$hf_boot_fp
+CAPTURED_AT=$(timestamp)
+EOF
+    snapshot_system_xml || return 1
     if [ ! -f "$STATE_FILES_DIR/pending.env" ]; then
         printf 'NO_PENDING\n'
         return 0
@@ -621,6 +1010,12 @@ cmd_promote_pending() {
                 return 1
             }
             hf_release="$RELEASES_DIR/$hf_id"
+            hf_rel_fp=$(env_get "$hf_release/release.env" CONFIG_FINGERPRINT) || hf_rel_fp=
+            if [ -n "$hf_rel_fp" ] && [ "$hf_rel_fp" != none ] && \
+               [ "$hf_boot_fp" != absent ] && [ "$hf_rel_fp" != "$hf_boot_fp" ]; then
+                fail_promote "system config fingerprint changed since staging: $hf_id"
+                return 1
+            fi
             if ! verify_manifest "$hf_release/manifest.tsv" "$hf_release/payload"; then
                 fail_promote "release payload verification failed: $hf_id"
                 return 1
@@ -848,8 +1243,10 @@ fi
 case "$hf_cmd" in
     init) cmd_init "$@" ;;
     record-baseline) cmd_record_baseline "$@" ;;
+    preflight) cmd_preflight "$@" ;;
     stage-canary) cmd_stage_canary "$@" ;;
     stage-single) cmd_stage_single "$@" ;;
+    stage-bundle) cmd_stage_bundle "$@" ;;
     commit) cmd_commit "$@" ;;
     cancel) cmd_cancel "$@" ;;
     rollback) cmd_rollback "$@" ;;
@@ -858,7 +1255,7 @@ case "$hf_cmd" in
     status) cmd_status "$@" ;;
     *)
         printf 'ERROR: unknown command: %s\n' "$hf_cmd" >&2
-        printf 'commands: init record-baseline stage-canary stage-single commit cancel rollback promote-pending verify status\n' >&2
+        printf 'commands: init record-baseline preflight stage-canary stage-single stage-bundle commit cancel rollback promote-pending verify status\n' >&2
         exit 2
         ;;
 esac

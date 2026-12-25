@@ -600,6 +600,402 @@ class TestCliStateMachine(ModuleFixture):
         self.assertIn("system/fonts", trace)
 
 
+class TestM3BundleAndPreflight(ModuleFixture):
+    PREFLIGHT_KEYS = frozenset({
+        "theme_override",
+        "theme_fonts_dir",
+        "theme_webview_target",
+        "misans_overlay_target",
+        "product_misansvf_sha256",
+        "config_fingerprint",
+        "baseline_config_fingerprint",
+        "config_fingerprint_status",
+        "baseline_xml_ready",
+        "module_disabled",
+    })
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.src_seq = 0
+
+    def clean_default_font_state(self) -> None:
+        shutil.rmtree(self.sysroot / "data" / "system" / "theme" / "fonts")
+        webview = self.sysroot / "data" / "system" / "fonts" / "theme_webview"
+        webview.mkdir(parents=True)
+        os.symlink("/system/fonts/MiSansVF.ttf", webview / "Roboto-Regular.ttf")
+
+    def write_sys_xml(self, rel: str, text: str) -> Path:
+        path = self.sysroot / rel.lstrip("/")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+        return path
+
+    @staticmethod
+    def xml_data(tag: str = "default") -> bytes:
+        return (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            f'<familyset name="{tag}"><family>Test</family></familyset>\n'
+        ).encode("utf-8")
+
+    def preflight(self) -> dict[str, str]:
+        proc = self.ctl("preflight")
+        result = {}
+        for line in proc.stdout.splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                result[key] = value
+        self.assertEqual(self.PREFLIGHT_KEYS, set(result))
+        return result
+
+    def bundle_entry(self, target: str, data: bytes, digest: str | None = None) -> list[str]:
+        self.src_seq += 1
+        source = self.write_source(f"bundle-src-{self.src_seq}", data)
+        return ["--entry", target, to_msys(source), digest if digest is not None else sha256_hex(data)]
+
+    def snapshot_tree(self, root: Path) -> dict[str, bytes]:
+        return {
+            str(path.relative_to(root)).replace("\\", "/"): path.read_bytes()
+            for path in sorted(root.rglob("*")) if path.is_file()
+        }
+
+    def test_preflight_read_only_and_fingerprint_states(self) -> None:
+        self.ctl("init")
+        # Fresh state: no baseline, no config files, no cached XML.
+        before = self.snapshot_tree(self.state_dir)
+        pf = self.preflight()
+        self.assertEqual(before, self.snapshot_tree(self.state_dir))
+        self.assertEqual("absent", pf["config_fingerprint"])
+        self.assertEqual("absent", pf["baseline_config_fingerprint"])
+        self.assertEqual("no_baseline", pf["config_fingerprint_status"])
+        self.assertEqual("0", pf["baseline_xml_ready"])
+        self.assertEqual("1", pf["theme_override"])
+        self.assertEqual("1", pf["theme_fonts_dir"])
+        self.assertEqual("0", pf["module_disabled"])
+        self.assertEqual(8, len(self.status()))
+
+        # Clean default font state with resident theme_webview and product font.
+        self.clean_default_font_state()
+        prod = self.sysroot / "product" / "fonts" / "MiSansVF.ttf"
+        prod.write_bytes(b"product-miSansVF-payload")
+        self.write_sys_xml("/system_ext/etc/hyper_fonts.xml", "<familyset>main</familyset>")
+        self.write_sys_xml("/system_ext/etc/hyper_font_fallback.xml", "<familyset>fallback</familyset>")
+        self.ctl("record-baseline", "--mode", "default")
+
+        before = self.snapshot_tree(self.state_dir)
+        pf = self.preflight()
+        self.assertEqual(before, self.snapshot_tree(self.state_dir))
+        self.assertEqual("0", pf["theme_override"])
+        self.assertEqual("0", pf["theme_fonts_dir"])
+        self.assertEqual("/system/fonts/MiSansVF.ttf", pf["theme_webview_target"])
+        self.assertEqual("absent", pf["misans_overlay_target"])
+        self.assertEqual(sha256_hex(prod.read_bytes()), pf["product_misansvf_sha256"])
+        self.assertRegex(pf["config_fingerprint"], r"^[0-9a-f]{64}$")
+        self.assertEqual(pf["config_fingerprint"], pf["baseline_config_fingerprint"])
+        self.assertEqual("match", pf["config_fingerprint_status"])
+        self.assertEqual("1", pf["baseline_xml_ready"])
+        self.assertEqual("factory_baseline", self.status()["baseline"])
+        self.assertIn(f"CONFIG_FINGERPRINT={pf['config_fingerprint']}",
+                      (self.state_dir / "state" / "baseline.env").read_text(encoding="utf-8"))
+
+        # OTA-like system XML change -> changed status; still read-only.
+        self.write_sys_xml("/system_ext/etc/hyper_fonts.xml", "<familyset>ota-updated</familyset>")
+        before = self.snapshot_tree(self.state_dir)
+        pf = self.preflight()
+        self.assertEqual(before, self.snapshot_tree(self.state_dir))
+        self.assertEqual("changed", pf["config_fingerprint_status"])
+        self.assertNotEqual(pf["config_fingerprint"], pf["baseline_config_fingerprint"])
+
+        # Theme override via webview symlink -> theme_override=1, no writes.
+        self.write_sys_xml("/system_ext/etc/hyper_fonts.xml", "<familyset>main</familyset>")
+        roboto = self.sysroot / "data" / "system" / "fonts" / "theme_webview" / "Roboto-Regular.ttf"
+        roboto.unlink()
+        os.symlink("/data/system/theme/fonts/Roboto-Regular.ttf", roboto)
+        before = self.snapshot_tree(self.state_dir)
+        pf = self.preflight()
+        self.assertEqual(before, self.snapshot_tree(self.state_dir))
+        self.assertEqual("1", pf["theme_override"])
+        self.assertEqual("/data/system/theme/fonts/Roboto-Regular.ttf", pf["theme_webview_target"])
+        self.assertEqual("match", pf["config_fingerprint_status"])
+
+        # Theme override via MiSansVF_Overlay.ttf symlink and disabled module.
+        roboto.unlink()
+        os.symlink("/system/fonts/MiSansVF.ttf", roboto)
+        overlay = self.sysroot / "system" / "fonts" / "MiSansVF_Overlay.ttf"
+        os.symlink("/data/system/theme/fonts/MiSansVF_Overlay.ttf", overlay)
+        (self.mod_dir / "disable").write_text("1", encoding="utf-8")
+        before = self.snapshot_tree(self.state_dir)
+        pf = self.preflight()
+        self.assertEqual(before, self.snapshot_tree(self.state_dir))
+        self.assertEqual("1", pf["theme_override"])
+        self.assertEqual("/data/system/theme/fonts/MiSansVF_Overlay.ttf", pf["misans_overlay_target"])
+        self.assertEqual("1", pf["module_disabled"])
+
+    def test_stage_bundle_full_commit_boot_verify_rollback_flow(self) -> None:
+        self.clean_default_font_state()
+        original = self.mod_dir / "system" / "fonts" / "Original.ttf"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"original-font")
+        self.ctl("init")
+
+        ttf = make_ttf()
+        main_xml = self.xml_data("main")
+        fallback_xml = self.xml_data("fallback")
+        args = ["stage-bundle", "--id", "bundle1"]
+        args += self.bundle_entry("system/fonts/Custom.ttf", ttf)
+        args += self.bundle_entry("system/system_ext/etc/hyper_fonts.xml", main_xml)
+        args += self.bundle_entry("system/system_ext/etc/hyper_font_fallback.xml", fallback_xml)
+        proc = self.ctl(*args)
+        self.assertIn("STAGED_BUNDLE id=bundle1 entries=3", proc.stdout)
+
+        rows = self.manifest("bundle1", "staging")
+        self.assertEqual(3, len(rows))
+        self.assertEqual(
+            ["system/fonts/Custom.ttf",
+             "system/system_ext/etc/hyper_fonts.xml",
+             "system/system_ext/etc/hyper_font_fallback.xml"],
+            [row[0] for row in rows],
+        )
+        self.assertEqual(["font", "xml", "xml"], [row[3] for row in rows])
+        release_env = (self.state_dir / "staging" / "bundle1" / "release.env").read_text(encoding="utf-8")
+        self.assertIn("KIND=bundle\n", release_env)
+        self.assertIn("CONFIG_FINGERPRINT=none\n", release_env)
+        self.assertEqual(b"original-font", original.read_bytes())
+
+        self.assertIn("COMMITTED id=bundle1", self.ctl("commit", "--id", "bundle1").stdout)
+        self.assertEqual(b"original-font", original.read_bytes())
+        self.post_fs_data()
+        self.assertEqual(ttf, (self.mod_dir / "system" / "fonts" / "Custom.ttf").read_bytes())
+        self.assertEqual(main_xml,
+                         (self.mod_dir / "system" / "system_ext" / "etc" / "hyper_fonts.xml").read_bytes())
+        self.assertEqual(fallback_xml,
+                         (self.mod_dir / "system" / "system_ext" / "etc" / "hyper_font_fallback.xml").read_bytes())
+        self.assertFalse(original.exists())
+
+        # Simulate metainstall overlay becoming visible at $SYS_ROOT, then verify.
+        shutil.copyfile(self.payload_path("bundle1", "system/fonts/Custom.ttf"),
+                        self.sysroot / "system" / "fonts" / "Custom.ttf")
+        for name in ("hyper_fonts.xml", "hyper_font_fallback.xml"):
+            shutil.copyfile(self.payload_path("bundle1", f"system/system_ext/etc/{name}"),
+                            self.sysroot / "system_ext" / "etc" / name)
+        self.assertIn("VERIFIED", self.ctl("verify").stdout)
+        self.assertEqual("bundle1", self.status()["active"])
+        self.assertEqual("bundle1", self.status()["last_verified"])
+
+        # Rollback to empty -> boot -> verify clear.
+        self.assertIn("PENDING_CLEAR", self.ctl("rollback", "--to-empty").stdout)
+        self.post_fs_data()
+        self.assertFalse((self.mod_dir / "system").exists())
+        self.assertIn("VERIFIED_CLEAR", self.ctl("verify").stdout)
+        self.assertEqual("none", self.status()["active"])
+        self.assertEqual("bundle1", self.status()["last_verified"])
+        (self.sysroot / "system" / "fonts" / "Custom.ttf").unlink()
+        for name in ("hyper_fonts.xml", "hyper_font_fallback.xml"):
+            (self.sysroot / "system_ext" / "etc" / name).unlink()
+
+        # Rollback to last verified -> boot -> verify apply.
+        self.assertIn("PENDING_APPLY id=bundle1", self.ctl("rollback", "--to-last-verified").stdout)
+        self.post_fs_data()
+        self.assertEqual(ttf, (self.mod_dir / "system" / "fonts" / "Custom.ttf").read_bytes())
+        shutil.copyfile(self.payload_path("bundle1", "system/fonts/Custom.ttf"),
+                        self.sysroot / "system" / "fonts" / "Custom.ttf")
+        for name in ("hyper_fonts.xml", "hyper_font_fallback.xml"):
+            shutil.copyfile(self.payload_path("bundle1", f"system/system_ext/etc/{name}"),
+                            self.sysroot / "system_ext" / "etc" / name)
+        self.assertIn("VERIFIED", self.ctl("verify").stdout)
+        self.assertEqual("bundle1", self.status()["active"])
+
+    def test_stage_bundle_rejects_invalid_inputs_and_cleans_staging(self) -> None:
+        self.clean_default_font_state()
+        self.ctl("init")
+        ttf = make_ttf()
+        good_xml = self.xml_data()
+        self.write_sys_xml("/system_ext/etc/hyper_fonts.xml", "<familyset>current</familyset>")
+        sentinel = self.mod_dir / "system" / "fonts" / "Existing.ttf"
+        sentinel.parent.mkdir(parents=True)
+        sentinel.write_bytes(b"untouched")
+
+        bad_cases = [
+            ("duplicate target",
+             self.bundle_entry("system/fonts/Custom.ttf", ttf)
+             + self.bundle_entry("system/fonts/Custom.ttf", ttf),
+             "duplicate target", None),
+            ("illegal traversal path",
+             self.bundle_entry("system/fonts/../fonts/Evil.ttf", ttf),
+             "target not allowed", None),
+            ("illegal whitelist path",
+             self.bundle_entry("vendor/fonts/Evil.ttf", ttf),
+             "target not allowed", None),
+            ("truncated xml",
+             self.bundle_entry("system/system_ext/etc/hyper_fonts.xml", b"<familyset><family>"),
+             "invalid XML content", None),
+            ("xml with NUL byte",
+             self.bundle_entry("system/system_ext/etc/hyper_fonts.xml", b"<familyset>\x00</familyset>"),
+             "invalid XML content", None),
+            ("xml outside system_ext/etc",
+             self.bundle_entry("system/product/fonts/Stray.xml", good_xml),
+             "xml target must be under system/system_ext/etc/", None),
+            ("wrong sha256",
+             ["--entry", "system/fonts/Custom.ttf",
+              to_msys(self.write_source("wrong-sha.ttf", ttf)), "0" * 64],
+             "sha256", None),
+            ("bad SFNT magic",
+             self.bundle_entry("system/fonts/Bad.ttf", b"BAD!" + b"\x00" * 60),
+             "invalid SFNT magic", None),
+            ("stale config fingerprint",
+             self.bundle_entry("system/fonts/Custom.ttf", ttf),
+             "config fingerprint mismatch", "f" * 64),
+            ("no entries", [], "at least one --entry", None),
+        ]
+        for label, entry_args, expected_error, cfg_fp in bad_cases:
+            with self.subTest(case=label):
+                args = ["stage-bundle", "--id", "bad"]
+                if cfg_fp is not None:
+                    args += ["--config-fingerprint", cfg_fp]
+                args += entry_args
+                proc = self.ctl(*args, check=False)
+                self.assertNotEqual(0, proc.returncode, f"should reject: {label}")
+                self.assertIn(expected_error, proc.stdout + proc.stderr)
+                self.assertFalse((self.state_dir / "staging" / "bad").exists())
+                self.assertEqual(b"untouched", sentinel.read_bytes())
+
+        # Theme override active -> explicit refusal before any staging work.
+        (self.sysroot / "data" / "system" / "theme" / "fonts").mkdir(parents=True)
+        proc = self.ctl("stage-bundle", "--id", "bad",
+                        *self.bundle_entry("system/fonts/Custom.ttf", ttf), check=False)
+        self.assertNotEqual(0, proc.returncode)
+        self.assertIn("ERROR: theme override active; refusing to stage bundle", proc.stderr)
+        self.assertFalse((self.state_dir / "staging" / "bad").exists())
+
+    def test_stage_bundle_accepts_uppercase_hex_digests(self) -> None:
+        self.clean_default_font_state()
+        self.ctl("init")
+        self.write_sys_xml("/system_ext/etc/hyper_fonts.xml", "<familyset>current</familyset>")
+        cfg_fp = self.preflight()["config_fingerprint"].upper()
+        self.assertRegex(cfg_fp, r"^[0-9A-F]{64}$")
+
+        ttf = make_ttf()
+        main_xml = self.xml_data("upper")
+        args = ["stage-bundle", "--id", "bundle-upper", "--config-fingerprint", cfg_fp]
+        args += self.bundle_entry("system/fonts/Custom.ttf", ttf, sha256_hex(ttf).upper())
+        args += self.bundle_entry("system/system_ext/etc/hyper_fonts.xml",
+                                  main_xml, sha256_hex(main_xml).upper())
+        proc = self.ctl(*args)
+        self.assertIn("STAGED_BUNDLE id=bundle-upper entries=2", proc.stdout)
+
+        rows = self.manifest("bundle-upper", "staging")
+        self.assertEqual(2, len(rows))
+        self.assertEqual([sha256_hex(ttf), sha256_hex(main_xml)], [row[1] for row in rows])
+        self.assertEqual(ttf,
+                         self.payload_path("bundle-upper", "system/fonts/Custom.ttf", "staging").read_bytes())
+        self.assertEqual(main_xml,
+                         self.payload_path("bundle-upper", "system/system_ext/etc/hyper_fonts.xml",
+                                           "staging").read_bytes())
+        release_env = (self.state_dir / "staging" / "bundle-upper" / "release.env").read_text(encoding="utf-8")
+        self.assertIn("CONFIG_FINGERPRINT=" + cfg_fp.lower() + "\n", release_env)
+
+    def test_stage_bundle_cleans_staging_on_copy_hash_failure(self) -> None:
+        self.clean_default_font_state()
+        self.ctl("init")
+        real_sha = subprocess.run(
+            [SH, "-c", "command -v sha256sum"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        fakebin = self.base / "fakebin"
+        fakebin.mkdir()
+        counter = self.base / "sha_count"
+        wrapper = fakebin / "sha256sum"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f'n=0; [ -f "{to_msys(counter)}" ] && n=$(cat "{to_msys(counter)}")\n'
+            f'n=$((n + 1)); printf \'%s\\n\' "$n" > "{to_msys(counter)}"\n'
+            '[ "$n" -eq 2 ] && exit 1\n'
+            f'exec "{real_sha}" "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        env = self.env.copy()
+        env["PATH"] = f"{to_msys(fakebin)}:{env.get('PATH', '')}"
+
+        args = [SH, to_msys(self.ctl_path), "stage-bundle", "--id", "fail-bundle"]
+        args += self.bundle_entry("system/fonts/Custom.ttf", make_ttf())
+        proc = subprocess.run(
+            args, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace"
+        )
+        self.assertNotEqual(0, proc.returncode)
+        self.assertIn("ERROR:", proc.stderr)
+        self.assertFalse((self.state_dir / "staging" / "fail-bundle").exists())
+
+    def test_promote_pending_rejects_stale_config_fingerprint_after_ota(self) -> None:
+        self.clean_default_font_state()
+        sentinel = self.mod_dir / "system" / "fonts" / "Existing.ttf"
+        sentinel.parent.mkdir(parents=True)
+        sentinel.write_bytes(b"keep-current")
+        self.ctl("init")
+        self.write_sys_xml("/system_ext/etc/hyper_fonts.xml", "<familyset>pre-ota</familyset>")
+        original_fp = self.preflight()["config_fingerprint"]
+        self.assertRegex(original_fp, r"^[0-9a-f]{64}$")
+
+        ttf = make_ttf()
+        args = ["stage-bundle", "--id", "ota-bundle", "--config-fingerprint", original_fp]
+        args += self.bundle_entry("system/fonts/Custom.ttf", ttf)
+        self.assertIn("STAGED_BUNDLE id=ota-bundle entries=1", self.ctl(*args).stdout)
+        self.assertIn("CONFIG_FINGERPRINT=" + original_fp,
+                      (self.state_dir / "staging" / "ota-bundle" / "release.env").read_text(encoding="utf-8"))
+        self.ctl("commit", "--id", "ota-bundle")
+
+        # Simulate an OTA changing the system XML before reboot/promotion.
+        self.write_sys_xml("/system_ext/etc/hyper_fonts.xml", "<familyset>post-ota</familyset>")
+        new_fp = self.preflight()["config_fingerprint"]
+        self.assertNotEqual(original_fp, new_fp)
+        self.post_fs_data()
+        trace = (self.state_dir / "runtime" / "boot_trace.log").read_text(encoding="utf-8")
+        self.assertIn("promote-pending rc=1", trace)
+        self.assertIn("system config fingerprint changed since staging: ota-bundle", trace)
+        self.assertEqual(b"keep-current", sentinel.read_bytes())
+        self.assertFalse((self.mod_dir / "system" / "fonts" / "Custom.ttf").exists())
+        self.assertTrue((self.state_dir / "state" / "pending.failed.env").is_file())
+        self.assertFalse((self.state_dir / "state" / "pending.env").exists())
+        self.assertIn("fingerprint changed", self.status()["last_error"])
+        boot_env = (self.state_dir / "runtime" / "boot_config_fingerprint.env").read_text(encoding="utf-8")
+        self.assertIn(f"CONFIG_FINGERPRINT={new_fp}", boot_env)
+
+    def test_boot_captures_fingerprint_and_baseline_xml_with_active_overlay(self) -> None:
+        self.clean_default_font_state()
+        self.ctl("init")
+        main_xml = b"<familyset>factory-main</familyset>"
+        fallback_xml = b"<familyset>factory-fallback</familyset>"
+        main_path = self.write_sys_xml("/system_ext/etc/hyper_fonts.xml", main_xml.decode("utf-8"))
+        fallback_path = self.write_sys_xml("/system_ext/etc/hyper_font_fallback.xml",
+                                           fallback_xml.decode("utf-8"))
+        self.ctl("record-baseline", "--mode", "default")
+        baseline_fp = self.preflight()["config_fingerprint"]
+        self.assertRegex(baseline_fp, r"^[0-9a-f]{64}$")
+        self.assertEqual("1", self.preflight()["baseline_xml_ready"])
+
+        # Boot with no pending: post-fs-data captures pre-mount state.
+        self.post_fs_data()
+        boot_env = (self.state_dir / "runtime" / "boot_config_fingerprint.env").read_text(encoding="utf-8")
+        self.assertIn(f"CONFIG_FINGERPRINT={baseline_fp}", boot_env)
+        self.assertIn("CAPTURED_AT=", boot_env)
+        snap_env = (self.state_dir / "baseline_xml" / "fingerprint.env").read_text(encoding="utf-8")
+        self.assertIn(f"CONFIG_FINGERPRINT={baseline_fp}", snap_env)
+        self.assertEqual(main_path.read_bytes(),
+                         (self.state_dir / "baseline_xml" / "hyper_fonts.xml").read_bytes())
+        self.assertEqual(fallback_path.read_bytes(),
+                         (self.state_dir / "baseline_xml" / "hyper_font_fallback.xml").read_bytes())
+
+        # Simulate an active XML overlay making the live sysroot look different.
+        (self.mod_dir / "system" / "system_ext" / "etc").mkdir(parents=True)
+        self.write_sys_xml("/system_ext/etc/hyper_fonts.xml", "<familyset>overlaid</familyset>")
+        self.write_sys_xml("/system_ext/etc/hyper_font_fallback.xml", "<familyset>overlaid-fallback</familyset>")
+        pf = self.preflight()
+        self.assertEqual(baseline_fp, pf["config_fingerprint"])
+        self.assertEqual(baseline_fp, pf["baseline_config_fingerprint"])
+        self.assertEqual("match", pf["config_fingerprint_status"])
+        self.assertEqual("1", pf["baseline_xml_ready"])
+        self.assertEqual(main_xml, (self.state_dir / "baseline_xml" / "hyper_fonts.xml").read_bytes())
+        self.assertEqual(fallback_xml, (self.state_dir / "baseline_xml" / "hyper_font_fallback.xml").read_bytes())
+
+
 class TestShellSyntax(unittest.TestCase):
     def test_sh_n_all_scripts(self) -> None:
         for rel in SHELL_SCRIPTS:
