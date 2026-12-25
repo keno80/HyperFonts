@@ -8,8 +8,8 @@
 | :--- | :--- | :--- |
 | M0 | 仓库骨架、工程规范与真机只读探测（确认字体布局、主题覆盖、元模块行为） | 已完成 |
 | M1 | 最小 Systemless 挂载验证：单文件覆盖、撤销、重启生效与显示验收 | 已完成 |
-| M2 | Android 客户端基础：字体导入、元数据解析与实时预览 | 下一阶段 · 待开始 |
-| M3 | 方案发布与恢复：独立暂存、完整校验、字重映射、重启生效与系统字体恢复 | 待开始 |
+| M2 | Android 客户端基础：字体导入、元数据解析与实时预览 | 已完成 |
+| M3 | 方案发布与恢复：独立暂存、完整校验、字重映射、重启生效与系统字体恢复 | 下一阶段 · 待开始 |
 | M4 | 稳定性验收：异常处理、配置指纹变化复扫、完整真机验证与发布准备 | 待开始 |
 
 ## M0 已完成 · 仓库骨架与真机只读探测
@@ -39,16 +39,24 @@
 - **恢复验收**：App 外 `ksud module disable hyperfonts` 并重启后，三条路径全部还原原版 `MiSansVF.ttf`（SHA-256 `0ddef906...`），`Hybrid Mount` 报告 `vfs_modules: []`、`active_mounts: []`、`rules: []`，SystemUI 映射恢复原版 20.09 MB。
 - **仍为「未知」**：主题管理器覆盖开启时与 Systemless 模块的优先级；粗细滑块与自定义**可变字体** `wght` 轴映射联动；配置副本挂载（`/system_ext/etc/hyper_fonts.xml`、`hyper_font_fallback.xml`）生效与回退；非 VFS 元模块下通过 `post-mount` 或 `disable_umount` 绕过 `kernel_umount` 的兼容性。
 
-## 当前阶段：M2 · Android 客户端基础
+## M2 已完成 · Android 客户端基础
 
-- 建立 `app/` Android 工程（Kotlin + Jetpack Compose + Miuix + `libsu`），实现字体导入、元数据解析与实时预览。
-- 基于 M1 已验证的 VFS 后端与 `post-fs-data` 发布机制，设计客户端与 `hyperfonts-ctl` 的暂存/发布/撤销交互边界；继续保留 M1 未知项待后续阶段实测。
+- **工程与技术栈**：`app/` Android 工程（Gradle 9.7.1 + AGP 9.5.3 + Kotlin 2.4.20 + Compose BOM `2026.12.00` + `activity-compose 1.13.1` + Miuix `0.9.4` 模块化产物 `miuix-ui-android` / `miuix-preference-android` / `miuix-icons-android` + `libsu:core:6.0.0`）；`minSdk = 37` / `targetSdk = 37` / `compileSdk = 37.1`（Compose 1.13.1 AAR 元数据要求 `minorApiLevel = 1`）。
+- **核心模块**：
+  - `com.hyper.fonts.sfnt`：纯 Kotlin `RandomAccessFile` 逐表 SFNT/OTF/TTC 解析器（`name` / `OS/2` / `fvar` / `cmap` Format 4 & 12、8 区块覆盖与默认混排样例、可预览/可部署评估）。
+  - `com.hyper.fonts.data`：普通应用私有目录 SAF 导入与 SHA-256 去重索引。
+  - `com.hyper.fonts.ctl`：受限 `hyperfonts-ctl` 白名单校验与命令构造器、8 键四态解析器、`Hybrid Mount` VFS 规则只读解析器、`libsu` 网关。
+  - `com.hyper.fonts.ui`：Miuix 双 Tab 字体库 + 模块只读状态页 + Android 原生 `Typeface.Builder` / `FontVariationAxis` 实时预览与可变轴/TTC 试调页。
+- **验证状态**：JVM 单测与 `:app:assembleDebug` 构建通过，并已在小米 17 Pro Max 亮屏真机完成交互实测：通过 SAF 真实导入 `MiSansVF.ttf`（可变 TTF）、`MiSansL3.otf`（静态 OTF）、`NotoSansCJK-Regular.ttc`（5 字面可变 TTC）；`wght` 可变轴滑块拖动实时重绘；TTC 多字面切换联动正常；SukiSU Ultra 授予 Root 权限后不杀进程、点击刷新立即恢复 Root 会话，`hyperfonts-ctl status` 四态与 `/data/adb/hybrid-mount/config.toml` 中 `[rules.hyperfonts] default_mode = "vfs"` 规则核对一致。
+- **真机实测发现并修复的 4 项问题**：① 预览深色前景色与行高修正；② `libsu` 缓存非 Root Shell 导致授权后刷新失效，改为丢弃非 Root 缓存 Shell 再获取；③ 空态卡片改为全宽，未授权时 `hyperfonts-ctl` 状态按未知口径展示；④ Hybrid Mount 配置文件实际为连字符路径 `/data/adb/hybrid-mount/config.toml`（保留 `/data/adb/hybrid_mount/config.toml` 作为只读回退）。
+- 基于 M1 已验证的 VFS 后端与 `post-fs-data` 发布机制，客户端与 `hyperfonts-ctl` 的暂存/发布/撤销交互边界已按白名单只读契约落地；继续保留 M1 未知项待后续阶段实测。
 
 ## 已完成决策
 
 - 包名 / Application ID / Namespace：`com.hyper.fonts`。
 - 客户端 UI：Kotlin + Jetpack Compose + Miuix 组件库（`top.yukonga.miuix.kmp`），配合 `libsu` 与 Android 原生 `Typeface`。
-- API 策略：直接面向高版本 API（`compileSdk = 37` / `targetSdk = 37`，`minSdk` 直接取高版本 API，不做旧版兼容包袱）。
+- API 策略：直接面向高版本 API（`minSdk = 37` / `targetSdk = 37` / `compileSdk = 37.1`，不做旧版兼容包袱；`compileSdk = 37.1` 用于满足 Compose 1.13.1 AAR 元数据 `minorApiLevel = 1` 要求）。
+- M2 客户端边界：字体导入落在普通应用私有目录（SAF + SHA-256 去重），实时预览使用 Android 原生 `Typeface.Builder` / `FontVariationAxis`；客户端通过 `libsu` 仅调用 `hyperfonts-ctl` 白名单只读命令，运行期不写系统分区、模块目录或 `/data/fonts`。
 - 编排模型链：主控 Gemini Neon Reasoning `Medium`；执行子代理按 6 档顺序回退（`hy4.1-flash` → `hy4.1-flash-paid` → `glm-5.3-flash` → `deepseek-v4.1-flash` → `gpt-6-luna` → `gemini-helium`），详见 `AGENTS.md` 第 0 节。
 - 调度规则：执行子代理默认严格串行（同一时间仅 1 个），避免频控与文件冲突；主控不编写业务代码、不执行 Gradle 测试/打包。
 - 隐私边界：`local/`、`probe/out/` 与字体二进制全部忽略，公开仓库仅存脱敏结论。
@@ -70,11 +78,12 @@
 - [x] 按 `docs/device-validation.md` 第二、三阶段完成撤销、重启生效、挂载来源与显示验收，以及 App 外禁用恢复；定位 `kernel_umount` 并落地 VFS 对策。
 - [x] 确定同名覆盖 `/product/fonts/MiSansVF.ttf` 策略，解开 `dumpsys font` 与 XML 配置差异对应的运行时生效路径；输出脱敏结论 [docs/m1-validation-report.md](./docs/m1-validation-report.md)。
 
-### M2（下一步）
+### M2（已完成）
 
-- [ ] 建立 `app/` Android 工程与 `tools/` 开发机辅助工具，实现字体导入、元数据解析与实时预览。
-- [ ] 设计客户端与 `hyperfonts-ctl` 的暂存/发布/撤销交互边界，衔接 M1 已验证的 VFS 后端。
+- [x] 建立 `app/` Android 工程（Kotlin + Compose + Miuix + `libsu`），实现 SAF 字体导入、SFNT/OTF/TTC 元数据解析与实时预览。
+- [x] 设计客户端与 `hyperfonts-ctl` 的暂存/发布/撤销交互边界，衔接 M1 已验证的 VFS 后端；完成 JVM 单测、`:app:assembleDebug` 构建安装及真机亮屏交互、Root 授权只读核对验收，并修复实测发现的 4 项问题。
 
 ### 后续阶段
 
+- [ ] M3 按需推进 `tools/` 开发机 FontTools 辅助工具，并落地独立暂存、完整校验、字重映射、重启生效与系统字体恢复。
 - [ ] M3/M4 实测主题覆盖优先级、粗细滑块与可变字体 `wght` 联动、配置副本挂载与回退、非 VFS 绕过 `kernel_umount` 兼容性，以及暂存异常注入与配置指纹变化复扫。
