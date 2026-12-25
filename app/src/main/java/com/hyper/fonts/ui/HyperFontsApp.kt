@@ -20,9 +20,14 @@ import com.hyper.fonts.ctl.LibsuHyperFontsCtlClient
 import com.hyper.fonts.data.FontLibraryRepository
 import com.hyper.fonts.data.ImportFontResult
 import com.hyper.fonts.data.ImportedFontRecord
+import com.hyper.fonts.scheme.FontSchemePublisher
+import com.hyper.fonts.scheme.RebootVerifyResult
+import com.hyper.fonts.scheme.WeightMappingConfig
+import com.hyper.fonts.sfnt.ParsedFontFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.NavigationBar
@@ -41,11 +46,19 @@ import top.yukonga.miuix.kmp.theme.lightColorScheme
 
 enum class MainTab(val label: String) { LIBRARY("字体库"), MODULE_STATUS("模块状态") }
 
+private data class ModuleActionOutcome(
+    val success: Boolean,
+    val message: String,
+    val verifyResult: RebootVerifyResult? = null,
+)
+
 @Composable
 fun HyperFontsApp() {
     val appContext = LocalContext.current.applicationContext
     val repository = remember(appContext) { FontLibraryRepository(appContext) }
     val ctlClient = remember { LibsuHyperFontsCtlClient() }
+    val publisher = remember(ctlClient) { FontSchemePublisher(ctlClient) }
+    val stagingWorkDir = remember(appContext) { File(appContext.cacheDir, "scheme_staging") }
     val scope = rememberCoroutineScope()
 
     var selectedTab by remember { mutableStateOf(MainTab.LIBRARY) }
@@ -58,21 +71,132 @@ fun HyperFontsApp() {
     var statusLoading by remember { mutableStateOf(false) }
     var statusError by remember { mutableStateOf<String?>(null) }
 
+    var actionBusy by remember { mutableStateOf(false) }
+    var actionFeedback by remember { mutableStateOf<String?>(null) }
+    var actionFeedbackIsError by remember { mutableStateOf(false) }
+    var lastVerifyResult by remember { mutableStateOf<RebootVerifyResult?>(null) }
+
     suspend fun refreshFonts() {
         fonts = withContext(Dispatchers.IO) { repository.store.listFonts() }
     }
 
+    suspend fun loadStatusSnapshot() {
+        val result = runCatching {
+            withContext(Dispatchers.IO) { ctlClient.queryDeviceStatus() }
+        }
+        val snapshot = result.getOrNull()
+        statusSnapshot = snapshot
+        statusError = result.exceptionOrNull()?.message ?: snapshot?.error
+    }
+
     fun refreshStatus() {
-        if (statusLoading) return
+        if (statusLoading || actionBusy) return
         statusLoading = true
         statusError = null
         scope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) { ctlClient.queryDeviceStatus() }
-            }
-            statusSnapshot = result.getOrNull()
-            statusError = result.exceptionOrNull()?.message ?: result.getOrNull()?.error
+            loadStatusSnapshot()
             statusLoading = false
+        }
+    }
+
+    /** Runs one restricted module operation and always refreshes the status snapshot afterwards. */
+    fun runModuleAction(action: suspend () -> ModuleActionOutcome) {
+        if (actionBusy) return
+        actionBusy = true
+        actionFeedback = null
+        actionFeedbackIsError = false
+        scope.launch {
+            val outcome = runCatching { action() }.getOrElse { error ->
+                ModuleActionOutcome(false, "操作异常：${error.message ?: "未知错误"}")
+            }
+            lastVerifyResult = outcome.verifyResult ?: lastVerifyResult
+            actionFeedback = outcome.message
+            actionFeedbackIsError = !outcome.success
+            loadStatusSnapshot()
+            actionBusy = false
+        }
+    }
+
+    fun actionError(actionName: String, result: com.hyper.fonts.ctl.CtlActionResult): String =
+        "$actionName 失败：${result.stderr.ifBlank { result.stdout }.ifBlank { "exit=${result.exitCode}" }}"
+
+    fun onPublishScheme(
+        parsedFont: ParsedFontFile,
+        fontFile: File,
+        faceIndex: Int,
+        mappingConfig: WeightMappingConfig,
+        snapshot: DeviceModuleSnapshot,
+    ) {
+        runModuleAction {
+            val result = publisher.publish(
+                parsedFont = parsedFont,
+                fontFile = fontFile,
+                selectedFaceIndex = faceIndex,
+                mappingConfig = mappingConfig,
+                snapshot = snapshot,
+                workDir = stagingWorkDir,
+            )
+            ModuleActionOutcome(
+                success = result.success,
+                message = if (result.success) {
+                    "字体方案已保存，重启手机后生效（${result.releaseId}）" +
+                        if (result.includesXmlOverlay) " · 已包含 XML 配置副本" else ""
+                } else {
+                    "保存字体方案失败：${result.message}" +
+                        if (result.blockers.isNotEmpty()) "（${result.blockers.joinToString("；")}）" else ""
+                },
+            )
+        }
+    }
+
+    fun onRecordBaseline() {
+        runModuleAction {
+            val result = ctlClient.recordBaseline("default")
+            ModuleActionOutcome(
+                success = result.success,
+                message = if (result.success) "已记录 / 复扫当前基线，模块状态已刷新" else actionError("记录基线", result),
+            )
+        }
+    }
+
+    fun onCancelPending() {
+        runModuleAction {
+            val result = ctlClient.cancel()
+            ModuleActionOutcome(
+                success = result.success,
+                message = if (result.success) "已撤销待生效方案，重启前仍保持当前生效配置" else actionError("撤销待生效方案", result),
+            )
+        }
+    }
+
+    fun onVerifyAfterReboot() {
+        runModuleAction {
+            val result = publisher.verifyAfterReboot()
+            ModuleActionOutcome(
+                success = result.verified,
+                message = result.summary,
+                verifyResult = result,
+            )
+        }
+    }
+
+    fun onRollbackToEmpty() {
+        runModuleAction {
+            val result = ctlClient.rollbackToEmpty()
+            ModuleActionOutcome(
+                success = result.success,
+                message = if (result.success) "已计划清除覆盖并恢复系统默认字体，重启手机后生效" else actionError("恢复系统默认字体", result),
+            )
+        }
+    }
+
+    fun onRollbackToLastVerified() {
+        runModuleAction {
+            val result = ctlClient.rollbackToLastVerified()
+            ModuleActionOutcome(
+                success = result.success,
+                message = if (result.success) "已计划回退上一份已验证方案，重启手机后生效" else actionError("回退上一份已验证方案", result),
+            )
         }
     }
 
@@ -167,6 +291,15 @@ fun HyperFontsApp() {
                 FontPreviewScreen(
                     record = currentPreview,
                     repository = repository,
+                    statusSnapshot = statusSnapshot,
+                    statusLoading = statusLoading,
+                    actionBusy = actionBusy,
+                    actionFeedback = actionFeedback,
+                    actionFeedbackIsError = actionFeedbackIsError,
+                    onRefreshStatus = ::refreshStatus,
+                    onPublishScheme = ::onPublishScheme,
+                    onRecordBaseline = ::onRecordBaseline,
+                    onCancelPending = ::onCancelPending,
                     modifier = Modifier.padding(innerPadding),
                 )
             } else {
@@ -176,7 +309,10 @@ fun HyperFontsApp() {
                         importFeedback = importFeedback,
                         onDismissFeedback = { importFeedback = null },
                         onImportClick = { importLauncher.launch(arrayOf("*/*")) },
-                        onFontClick = { previewRecord = it },
+                        onFontClick = { record ->
+                            actionFeedback = null
+                            previewRecord = record
+                        },
                         onDeleteFont = { record ->
                             scope.launch {
                                 val deleted = withContext(Dispatchers.IO) {
@@ -196,6 +332,17 @@ fun HyperFontsApp() {
                         snapshot = statusSnapshot,
                         loading = statusLoading,
                         loadError = statusError,
+                        actionBusy = actionBusy,
+                        actionFeedback = actionFeedback,
+                        actionFeedbackIsError = actionFeedbackIsError,
+                        lastVerifyResult = lastVerifyResult,
+                        onRefreshStatus = ::refreshStatus,
+                        onRecordBaseline = ::onRecordBaseline,
+                        onCancelPending = ::onCancelPending,
+                        onVerifyAfterReboot = ::onVerifyAfterReboot,
+                        onRollbackToEmpty = ::onRollbackToEmpty,
+                        onRollbackToLastVerified = ::onRollbackToLastVerified,
+                        onDismissActionFeedback = { actionFeedback = null },
                         modifier = Modifier.padding(innerPadding),
                     )
                 }

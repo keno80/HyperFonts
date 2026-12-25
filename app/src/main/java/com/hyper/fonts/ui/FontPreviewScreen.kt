@@ -2,7 +2,6 @@ package com.hyper.fonts.ui
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,8 +28,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hyper.fonts.ctl.DeviceModuleSnapshot
 import com.hyper.fonts.data.FontLibraryRepository
 import com.hyper.fonts.data.ImportedFontRecord
+import com.hyper.fonts.scheme.WeightMappingConfig
 import com.hyper.fonts.sfnt.BlockCoverage
 import com.hyper.fonts.sfnt.DeployabilityStatus
 import com.hyper.fonts.sfnt.FontFaceInfo
@@ -47,6 +48,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -54,6 +56,15 @@ import kotlin.math.roundToInt
 fun FontPreviewScreen(
     record: ImportedFontRecord,
     repository: FontLibraryRepository,
+    statusSnapshot: DeviceModuleSnapshot?,
+    statusLoading: Boolean,
+    actionBusy: Boolean,
+    actionFeedback: String?,
+    actionFeedbackIsError: Boolean,
+    onRefreshStatus: () -> Unit,
+    onPublishScheme: (ParsedFontFile, File, Int, WeightMappingConfig, DeviceModuleSnapshot) -> Unit,
+    onRecordBaseline: () -> Unit,
+    onCancelPending: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -81,6 +92,7 @@ fun FontPreviewScreen(
 
     var previewText by remember(record.id) { mutableStateOf(SfntCoverageSpec.SAMPLE_TEXT) }
     var fontSizeSp by remember(record.id) { mutableFloatStateOf(22f) }
+    var mappingConfig by remember(record.id) { mutableStateOf(WeightMappingConfig()) }
     var previewFontFamily by remember(record.id, faceIndex) { mutableStateOf<FontFamily?>(null) }
     var typefaceError by remember(record.id, faceIndex) { mutableStateOf<String?>(null) }
     val axisSnapshot = axisValues.toMap()
@@ -370,6 +382,37 @@ fun FontPreviewScreen(
                     }
                 }
             }
+        }
+
+        item {
+            WeightMappingSection(
+                wghtAxis = wghtAxis,
+                mappingConfig = mappingConfig,
+                onMappingConfigChange = { mappingConfig = it },
+                onApplyPreviewWght = { value ->
+                    if (wghtAxis != null) {
+                        axisValues["wght"] = value.coerceIn(wghtAxis.minValue, wghtAxis.maxValue)
+                    }
+                },
+            )
+        }
+
+        item {
+            SchemePublishSection(
+                parsedFile = parsedFile,
+                fontFile = repository.store.fontFileFor(record),
+                faceIndex = faceIndex,
+                mappingConfig = mappingConfig,
+                statusSnapshot = statusSnapshot,
+                statusLoading = statusLoading,
+                actionBusy = actionBusy,
+                actionFeedback = actionFeedback,
+                actionFeedbackIsError = actionFeedbackIsError,
+                onRefreshStatus = onRefreshStatus,
+                onPublish = onPublishScheme,
+                onRecordBaseline = onRecordBaseline,
+                onCancelPending = onCancelPending,
+            )
         }
 
         item { SmallTitle(text = "字符覆盖与缺字诊断") }
