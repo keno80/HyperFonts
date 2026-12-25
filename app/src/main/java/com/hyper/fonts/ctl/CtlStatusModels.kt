@@ -91,11 +91,12 @@ fun DeviceModuleSnapshot.toPreflightCheckInput(): PreflightCheckInput = Prefligh
     rootGranted = rootGranted,
     ctlExecutable = ctlExecutable,
     moduleDisabled = preflight?.moduleDisabled ?: (status?.moduleDisabled ?: true),
-    themeOverrideActive = preflight?.themeOverride ?: true,
+    themeOverrideActive = preflight?.themeOverride == true,
     vfsRuleEnabled = vfsRuleStatus.kind == VfsRuleKind.VFS_ENABLED,
     configFingerprintChanged = when (preflight?.configFingerprintStatus) {
         ConfigFingerprintStatus.CHANGED, ConfigFingerprintStatus.UNKNOWN -> true
         else -> false
     },
     baselineXmlReady = preflight?.baselineXmlReady == true,
+    preflightAvailable = preflight != null,
 )

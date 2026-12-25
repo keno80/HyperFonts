@@ -52,9 +52,10 @@ class WeightMappingAndXmlGeneratorTest {
         vfsRuleEnabled: Boolean = true,
         configFingerprintChanged: Boolean = false,
         baselineXmlReady: Boolean = true,
+        preflightAvailable: Boolean = true,
     ) = PreflightCheckInput(
         rootGranted, ctlExecutable, moduleDisabled, themeOverrideActive,
-        vfsRuleEnabled, configFingerprintChanged, baselineXmlReady,
+        vfsRuleEnabled, configFingerprintChanged, baselineXmlReady, preflightAvailable,
     )
 
     // ---------- WeightMappingEngine ----------
@@ -499,6 +500,7 @@ class WeightMappingAndXmlGeneratorTest {
             base.copy(themeOverrideActive = true) to "主题管理器",
             base.copy(vfsRuleEnabled = false) to "VFS",
             base.copy(configFingerprintChanged = true) to "指纹",
+            base.copy(preflightAvailable = false) to "更新模块",
         )
         for ((input, keyword) in cases) {
             val result = DeploymentPlanValidator.validate(parsedFont(), 0, WeightMappingConfig(), input)
@@ -520,5 +522,29 @@ class WeightMappingAndXmlGeneratorTest {
         )
         assertTrue(readySnapshot.blockers.toString(), readySnapshot.canDeploy)
         assertTrue(readySnapshot.needsXmlOverlay)
+    }
+
+    @Test
+    fun blocksOutdatedModuleWithUpgradeHintInsteadOfThemeOverride() {
+        val outdated = preflight(preflightAvailable = false)
+        val result = DeploymentPlanValidator.validate(parsedFont(), 0, WeightMappingConfig(), outdated)
+        assertFalse(result.canDeploy)
+        assertTrue(result.blockers.any { it.contains("preflight / stage-bundle") && it.contains("更新模块") })
+        assertFalse(result.blockers.any { it.contains("主题管理器") })
+
+        // When Root or CLI is already blocked, do not emit a duplicate upgrade hint.
+        val noRoot = DeploymentPlanValidator.validate(
+            parsedFont(), 0, WeightMappingConfig(), outdated.copy(rootGranted = false),
+        )
+        assertFalse(noRoot.canDeploy)
+        assertTrue(noRoot.blockers.any { it.contains("Root 权限") })
+        assertFalse(noRoot.blockers.any { it.contains("更新模块") })
+
+        val noCli = DeploymentPlanValidator.validate(
+            parsedFont(), 0, WeightMappingConfig(), outdated.copy(ctlExecutable = false),
+        )
+        assertFalse(noCli.canDeploy)
+        assertTrue(noCli.blockers.any { it.contains("CLI") })
+        assertFalse(noCli.blockers.any { it.contains("更新模块") })
     }
 }

@@ -11,6 +11,7 @@ data class PreflightCheckInput(
     val vfsRuleEnabled: Boolean,
     val configFingerprintChanged: Boolean,
     val baselineXmlReady: Boolean,
+    val preflightAvailable: Boolean = true,
 )
 
 data class PlanValidationResult(
@@ -70,6 +71,9 @@ object DeploymentPlanValidator {
             }
             if (needsXmlOverlay && !preflight.baselineXmlReady) {
                 blockers.add("需要挂载 HyperOS 字体 XML 配置副本，但原始系统 XML 快照未就绪")
+            }
+            if (!preflight.preflightAvailable && preflight.rootGranted && preflight.ctlExecutable) {
+                blockers.add("当前已安装模块未提供 preflight / stage-bundle 能力（可能为 M1 旧版），请先更新模块后再发布")
             }
         }
 

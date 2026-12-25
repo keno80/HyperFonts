@@ -279,13 +279,16 @@ class HyperFontsCtlContractTest {
         assertEquals(
             PreflightCheckInput(
                 rootGranted = true, ctlExecutable = true, moduleDisabled = false,
-                themeOverrideActive = true, vfsRuleEnabled = true,
+                themeOverrideActive = false, vfsRuleEnabled = true,
                 configFingerprintChanged = false, baselineXmlReady = false,
+                preflightAvailable = false,
             ),
             unknown.toPreflightCheckInput(),
         )
-        // Missing preflight still fails closed via themeOverrideActive and baselineXmlReady.
-        assertTrue(unknown.toPreflightCheckInput().themeOverrideActive)
+        // Missing preflight fails closed via preflightAvailable and baselineXmlReady,
+        // without falsely reporting a theme override.
+        assertFalse(unknown.toPreflightCheckInput().preflightAvailable)
+        assertFalse(unknown.toPreflightCheckInput().themeOverrideActive)
         assertFalse(unknown.toPreflightCheckInput().baselineXmlReady)
 
         val basePreflight = PreflightParser.parse(
@@ -297,6 +300,7 @@ class HyperFontsCtlContractTest {
                 rootGranted = true, ctlExecutable = true, moduleDisabled = false,
                 themeOverrideActive = false, vfsRuleEnabled = true,
                 configFingerprintChanged = false, baselineXmlReady = true,
+                preflightAvailable = true,
             ),
             healthy.toPreflightCheckInput(),
         )
