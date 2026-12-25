@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Simple "H" glyph, centered inside the 72dp safe zone -->
+    <path
+        android:fillColor="#FFE8ECF2"
+        android:pathData="M34,34h9v14h22V34h9v40h-9V57H43v17h-9z" />
+</vector>
