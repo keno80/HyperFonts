@@ -1,0 +1,6 @@
+id=hyperfonts
+name=HyperFonts
+version=v0.1.0-m1
+versionCode=1
+author=HyperFonts
+description=Systemless font override framework for HyperOS; M1 minimal mount validation with staged, verified releases.

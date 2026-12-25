@@ -1,0 +1,76 @@
+# ===== HyperFonts 本地敏感产物与字体二进制（严禁提交） =====
+local/
+probe/out/
+*.ttf
+*.otf
+*.ttc
+*.woff
+*.woff2
+
+# ===== Gradle / Android =====
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+*.nar
+*.ear
+*.zip
+*.tar.gz
+*.rar
+*.jks
+*.keystore
+*.pepk
+*.apksigner
+captures/
+outputs/
+output.json
+bin/
+!module/template/bin/
+gen/
+out/
+androidTestResults/
+lintReports/
+.renameRaw
+*.hprof
+
+# ===== Kotlin / Java =====
+*.kt.tmp
+*.iml
+
+# ===== IDE =====
+.idea/
+.vscode/
+.project
+.classpath
+.settings/
+*.ipr
+*.iws
+navEditor/
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+.venv/
+venv/
+env/
+
+# ===== OS =====
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

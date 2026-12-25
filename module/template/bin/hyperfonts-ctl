@@ -1,0 +1,864 @@
+#!/system/bin/sh
+# HyperFonts restricted management CLI.
+# POSIX sh (Android mksh + toybox): no bash arrays, no [[ ]], no jq/python.
+#
+# Environment overrides (for offline testing):
+#   HYPERFONTS_MOD_DIR      default /data/adb/modules/hyperfonts
+#   HYPERFONTS_STATE_DIR    default /data/adb/hyperfonts
+#   HYPERFONTS_SYS_ROOT     default "" (real /)
+#   HYPERFONTS_MOUNTS_FILE  default /proc/mounts
+#
+# Safety boundary: only $STATE_DIR is written; $MOD_DIR is written only by
+# promote-pending. Never writes /system, /product, /system_ext, /vendor,
+# /data/system/theme or /data/fonts.
+
+MOD_DIR=${HYPERFONTS_MOD_DIR:-/data/adb/modules/hyperfonts}
+STATE_DIR=${HYPERFONTS_STATE_DIR:-/data/adb/hyperfonts}
+SYS_ROOT=${HYPERFONTS_SYS_ROOT:-}
+MOUNTS_FILE=${HYPERFONTS_MOUNTS_FILE:-/proc/mounts}
+
+STAGING_DIR="$STATE_DIR/staging"
+RELEASES_DIR="$STATE_DIR/releases"
+STATE_FILES_DIR="$STATE_DIR/state"
+RUNTIME_DIR="$STATE_DIR/runtime"
+
+timestamp() {
+    date -u +%Y%m%dT%H%M%SZ
+}
+
+lower_of() {
+    printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
+safe_sys_path() {
+    hf_root=$SYS_ROOT
+    while :; do
+        case "$hf_root" in
+            */) hf_root=${hf_root%/} ;;
+            *) break ;;
+        esac
+    done
+    case "$1" in
+        /*) printf '%s%s\n' "$hf_root" "$1" ;;
+        *) printf '%s/%s\n' "$hf_root" "$1" ;;
+    esac
+}
+
+ensure_dirs() {
+    mkdir -p "$STAGING_DIR" "$RELEASES_DIR" "$STATE_FILES_DIR" "$RUNTIME_DIR" || return 1
+}
+
+atomic_write_file() {
+    hf_dest=$1
+    hf_tmp="$hf_dest.tmp.$$"
+    cat > "$hf_tmp" || { rm -f "$hf_tmp"; return 1; }
+    mv -f "$hf_tmp" "$hf_dest" || { rm -f "$hf_tmp"; return 1; }
+    return 0
+}
+
+env_get() {
+    hf_file=$1
+    hf_key=$2
+    [ -f "$hf_file" ] || return 1
+    while IFS= read -r hf_line; do
+        case "$hf_line" in
+            "$hf_key="*) printf '%s\n' "${hf_line#*=}"; return 0 ;;
+        esac
+    done < "$hf_file"
+    return 1
+}
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        hf_out=$(sha256sum "$1" 2>/dev/null) || return 1
+        set -- $hf_out
+        printf '%s\n' "$1"
+    elif command -v openssl >/dev/null 2>&1; then
+        hf_out=$(openssl dgst -sha256 "$1" 2>/dev/null) || return 1
+        set -- $hf_out
+        printf '%s\n' "$1"
+    else
+        return 1
+    fi
+}
+
+size_of() {
+    hf_out=$(wc -c < "$1" 2>/dev/null) || return 1
+    set -- $hf_out
+    printf '%s\n' "$1"
+}
+
+valid_id() {
+    case "$1" in
+        ""|.|..|-*|*[!A-Za-z0-9._-]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+valid_token() {
+    case "$1" in
+        *[!A-Za-z0-9._:@/-]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+# Sets HF_REL_DIR on success.
+valid_target() {
+    case "$1" in
+        system/fonts/*) hf_rest=${1#system/fonts/} ;;
+        system/product/fonts/*) hf_rest=${1#system/product/fonts/} ;;
+        system/system_ext/etc/*) hf_rest=${1#system/system_ext/etc/} ;;
+        *) return 1 ;;
+    esac
+    case "$hf_rest" in
+        ""|.|..|*/*|*[!A-Za-z0-9._-]*) return 1 ;;
+    esac
+    HF_REL_DIR=$(dirname "$1") || return 1
+    return 0
+}
+
+is_font_target() {
+    case "$(lower_of "$1")" in
+        *.ttf|*.otf|*.ttc) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+sfnt_magic_ok() {
+    hf_hex=$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \t\n') || return 1
+    case "$(lower_of "$hf_hex")" in
+        00010000|4f54544f|74727565|74746366) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+check_free_space() {
+    command -v df >/dev/null 2>&1 || return 0
+    # Android toybox df -k may wrap long filesystem paths onto a second line;
+    # the third column from the end of the last line is always Available KB.
+    hf_avail=$(df -k "$STATE_DIR" 2>/dev/null | awk 'END {print $(NF-2)}') || return 0
+    case "$hf_avail" in
+        ""|*[!0-9]*) return 0 ;;
+    esac
+    hf_size=$(size_of "$1") || return 1
+    hf_need=$((hf_size / 1024 + 4096))
+    if [ "$hf_avail" -le "$hf_need" ]; then
+        printf 'ERROR: insufficient free space in %s (avail=%s KB, need>%s KB)\n' \
+            "$STATE_DIR" "$hf_avail" "$hf_need" >&2
+        return 1
+    fi
+    return 0
+}
+
+set_error() {
+    printf '%s\n' "$1" | atomic_write_file "$STATE_FILES_DIR/last_error.txt"
+}
+
+write_release_env() {
+    hf_dir=$1
+    hf_id=$2
+    hf_kind=$3
+    hf_token=$4
+    hf_msha=$(sha256_of "$hf_dir/manifest.tsv") || return 1
+    atomic_write_file "$hf_dir/release.env" <<EOF
+RELEASE_ID=$hf_id
+KIND=$hf_kind
+CREATED_AT=$(timestamp)
+MANIFEST_SHA256=$hf_msha
+TOKEN=$hf_token
+EOF
+}
+
+write_active() {
+    atomic_write_file "$STATE_FILES_DIR/active.env" <<EOF
+RELEASE_ID=$1
+ACTION=$2
+ACTIVE_AT=$(timestamp)
+MANIFEST_SHA256=${3:-none}
+EOF
+}
+
+write_last_verified() {
+    atomic_write_file "$STATE_FILES_DIR/last_verified.env" <<EOF
+RELEASE_ID=$1
+VERIFIED_AT=$(timestamp)
+MANIFEST_SHA256=${2:-none}
+EOF
+}
+
+write_pending() {
+    atomic_write_file "$STATE_FILES_DIR/pending.env" <<EOF
+ACTION=$1
+RELEASE_ID=$2
+COMMITTED_AT=$(timestamp)
+EOF
+}
+
+write_boot_promoted() {
+    atomic_write_file "$STATE_FILES_DIR/boot_promoted.env" <<EOF
+ACTION=$1
+RELEASE_ID=$2
+PROMOTED_AT=$(timestamp)
+EOF
+}
+
+verify_manifest() {
+    hf_manifest=$1
+    hf_payload=$2
+    hf_ifs=$(printf '\t')
+    hf_count=0
+    if [ ! -f "$hf_manifest" ]; then
+        printf 'ERROR: manifest missing: %s\n' "$hf_manifest" >&2
+        return 1
+    fi
+    while IFS="$hf_ifs" read -r hf_rel hf_sha hf_size hf_kind; do
+        [ -n "$hf_rel" ] || continue
+        hf_count=$((hf_count + 1))
+        if ! valid_target "$hf_rel"; then
+            printf 'ERROR: invalid manifest path: %s\n' "$hf_rel" >&2
+            return 1
+        fi
+        hf_file="$hf_payload/$hf_rel"
+        if [ ! -f "$hf_file" ]; then
+            printf 'ERROR: manifest payload missing: %s\n' "$hf_rel" >&2
+            return 1
+        fi
+        hf_actual_sha=$(sha256_of "$hf_file") || return 1
+        hf_actual_size=$(size_of "$hf_file") || return 1
+        if [ "$hf_actual_sha" != "$hf_sha" ] || [ "$hf_actual_size" != "$hf_size" ]; then
+            printf 'ERROR: manifest checksum/size mismatch: %s\n' "$hf_rel" >&2
+            return 1
+        fi
+    done < "$hf_manifest"
+    if [ "$hf_count" -eq 0 ]; then
+        printf 'ERROR: manifest has no entries\n' >&2
+        return 1
+    fi
+    return 0
+}
+
+fail_promote() {
+    set_error "$1"
+    printf 'ERROR: %s\n' "$1" >&2
+    if [ -f "$STATE_FILES_DIR/pending.env" ]; then
+        mv -f "$STATE_FILES_DIR/pending.env" "$STATE_FILES_DIR/pending.failed.env" 2>/dev/null
+    fi
+    return 1
+}
+
+map_verify_path() {
+    case "$1" in
+        system/product/*) safe_sys_path "/product/${1#system/product/}" ;;
+        system/system_ext/*) safe_sys_path "/system_ext/${1#system/system_ext/}" ;;
+        system/fonts/*) safe_sys_path "/system/fonts/${1#system/fonts/}" ;;
+        *) return 1 ;;
+    esac
+}
+
+cmd_init() {
+    ensure_dirs || return 1
+    if [ ! -f "$STATE_FILES_DIR/active.env" ]; then
+        write_active none clear none || return 1
+    fi
+    printf 'INITIALIZED\n'
+    return 0
+}
+
+cmd_record_baseline() {
+    hf_mode=unknown
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --mode)
+                [ $# -ge 2 ] || { printf 'ERROR: --mode requires a value\n' >&2; return 1; }
+                hf_mode=$2
+                shift 2
+                ;;
+            *)
+                printf 'ERROR: unexpected argument: %s\n' "$1" >&2
+                return 1
+                ;;
+        esac
+    done
+    case "$hf_mode" in
+        default|theme_override|unknown) ;;
+        *) printf 'ERROR: invalid mode: %s\n' "$hf_mode" >&2; return 1 ;;
+    esac
+    ensure_dirs || return 1
+
+    hf_theme_fonts=$(safe_sys_path /data/system/theme/fonts)
+    hf_theme_webview=$(safe_sys_path /data/system/fonts/theme_webview)
+    hf_fonts_dir_flag=0
+    [ -d "$hf_theme_fonts" ] && hf_fonts_dir_flag=1
+    hf_webview_dir_flag=0
+    [ -d "$hf_theme_webview" ] && hf_webview_dir_flag=1
+    # theme_webview is resident even on a clean default font state; only an
+    # explicit theme/fonts dir or a symlink into /data/system/theme/ counts.
+    hf_theme_exists=$hf_fonts_dir_flag
+
+    hf_webview_roboto=$(safe_sys_path /data/system/fonts/theme_webview/Roboto-Regular.ttf)
+    hf_webview_roboto_target=absent
+    if [ -L "$hf_webview_roboto" ]; then
+        hf_webview_roboto_target=$(readlink "$hf_webview_roboto" 2>/dev/null) || hf_webview_roboto_target=unknown
+        [ -n "$hf_webview_roboto_target" ] || hf_webview_roboto_target=unknown
+    elif [ -f "$hf_webview_roboto" ]; then
+        hf_webview_roboto_target=not_symlink
+    fi
+    case "$hf_webview_roboto_target" in
+        */data/system/theme/*) hf_theme_exists=1 ;;
+    esac
+
+    hf_overlay=$(safe_sys_path /system/fonts/MiSansVF_Overlay.ttf)
+    if [ -L "$hf_overlay" ]; then
+        hf_target=$(readlink "$hf_overlay" 2>/dev/null) || hf_target=unknown
+        [ -n "$hf_target" ] || hf_target=unknown
+    elif [ -f "$hf_overlay" ]; then
+        hf_target=not_symlink
+    else
+        hf_target=absent
+    fi
+    case "$hf_target" in
+        */data/system/theme/*) hf_theme_exists=1 ;;
+    esac
+
+    hf_prod=$(safe_sys_path /product/fonts/MiSansVF.ttf)
+    if [ -f "$hf_prod" ]; then
+        hf_prod_sha=$(sha256_of "$hf_prod") || hf_prod_sha=unknown
+    else
+        hf_prod_sha=unknown
+    fi
+
+    if [ "$hf_theme_exists" = 1 ] || [ "$hf_mode" = theme_override ]; then
+        hf_kind=current_visible
+    elif [ "$hf_mode" = default ]; then
+        hf_kind=factory_baseline
+    else
+        hf_kind=unknown
+    fi
+
+    atomic_write_file "$STATE_FILES_DIR/baseline.env" <<EOF
+RECORDED_AT=$(timestamp)
+MODE=$hf_mode
+BASELINE_KIND=$hf_kind
+THEME_DIR_EXISTS=$hf_theme_exists
+THEME_FONTS_DIR_EXISTS=$hf_fonts_dir_flag
+THEME_WEBVIEW_DIR_EXISTS=$hf_webview_dir_flag
+THEME_WEBVIEW_ROBOTO_TARGET=$hf_webview_roboto_target
+MISANS_OVERLAY_TARGET=$hf_target
+PRODUCT_MISANSVF_SHA256=$hf_prod_sha
+SYS_ROOT=$SYS_ROOT
+MOUNTS_FILE=$MOUNTS_FILE
+EOF
+    printf 'BASELINE_RECORDED kind=%s\n' "$hf_kind"
+    return 0
+}
+
+cmd_stage_canary() {
+    hf_id=canary-$(timestamp)
+    hf_token=none
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --id)
+                [ $# -ge 2 ] || { printf 'ERROR: --id requires a value\n' >&2; return 1; }
+                hf_id=$2
+                shift 2
+                ;;
+            --token)
+                [ $# -ge 2 ] || { printf 'ERROR: --token requires a value\n' >&2; return 1; }
+                hf_token=$2
+                shift 2
+                ;;
+            *)
+                printf 'ERROR: unexpected argument: %s\n' "$1" >&2
+                return 1
+                ;;
+        esac
+    done
+    valid_id "$hf_id" || { printf 'ERROR: invalid release id: %s\n' "$hf_id" >&2; return 1; }
+    valid_token "$hf_token" || { printf 'ERROR: invalid token: %s\n' "$hf_token" >&2; return 1; }
+    ensure_dirs || return 1
+
+    hf_stage="$STAGING_DIR/$hf_id"
+    if [ -e "$hf_stage" ]; then
+        printf 'ERROR: staging id already exists: %s\n' "$hf_id" >&2
+        return 1
+    fi
+    mkdir -p "$hf_stage/payload/system/fonts" \
+             "$hf_stage/payload/system/product/fonts" \
+             "$hf_stage/payload/system/system_ext/etc" || return 1
+
+    hf_now=$(timestamp)
+    : > "$hf_stage/manifest.tsv" || return 1
+    for hf_rel in \
+        system/fonts/.hyperfonts_m1_canary \
+        system/product/fonts/.hyperfonts_m1_canary \
+        system/system_ext/etc/.hyperfonts_m1_canary
+    do
+        hf_file="$hf_stage/payload/$hf_rel"
+        printf 'hyperfonts-m1-canary\nid=%s\ntoken=%s\ncreated=%s\n' \
+            "$hf_id" "$hf_token" "$hf_now" > "$hf_file" || return 1
+        hf_sha=$(sha256_of "$hf_file") || return 1
+        hf_size=$(size_of "$hf_file") || return 1
+        printf '%s\t%s\t%s\tcanary\n' "$hf_rel" "$hf_sha" "$hf_size" >> "$hf_stage/manifest.tsv" || return 1
+    done
+    write_release_env "$hf_stage" "$hf_id" canary "$hf_token" || return 1
+    printf 'STAGED_CANARY id=%s\n' "$hf_id"
+    return 0
+}
+
+cmd_stage_single() {
+    hf_target=
+    hf_source=
+    hf_expect=
+    hf_id=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --target)
+                [ $# -ge 2 ] || { printf 'ERROR: --target requires a value\n' >&2; return 1; }
+                hf_target=$2
+                shift 2
+                ;;
+            --source)
+                [ $# -ge 2 ] || { printf 'ERROR: --source requires a value\n' >&2; return 1; }
+                hf_source=$2
+                shift 2
+                ;;
+            --sha256)
+                [ $# -ge 2 ] || { printf 'ERROR: --sha256 requires a value\n' >&2; return 1; }
+                hf_expect=$2
+                shift 2
+                ;;
+            --id)
+                [ $# -ge 2 ] || { printf 'ERROR: --id requires a value\n' >&2; return 1; }
+                hf_id=$2
+                shift 2
+                ;;
+            *)
+                printf 'ERROR: unexpected argument: %s\n' "$1" >&2
+                return 1
+                ;;
+        esac
+    done
+    [ -n "$hf_target" ] && [ -n "$hf_source" ] || {
+        printf 'ERROR: --target and --source are required\n' >&2
+        return 1
+    }
+    [ -n "$hf_id" ] || hf_id="single-$(timestamp)"
+    valid_id "$hf_id" || { printf 'ERROR: invalid release id: %s\n' "$hf_id" >&2; return 1; }
+    if ! valid_target "$hf_target"; then
+        printf 'ERROR: target not allowed by whitelist: %s\n' "$hf_target" >&2
+        return 1
+    fi
+    hf_rel_dir=$HF_REL_DIR
+
+    if [ ! -f "$hf_source" ] || [ ! -r "$hf_source" ] || [ ! -s "$hf_source" ]; then
+        printf 'ERROR: source must be a readable non-empty regular file: %s\n' "$hf_source" >&2
+        return 1
+    fi
+    hf_src_sha=$(sha256_of "$hf_source") || return 1
+    hf_src_size=$(size_of "$hf_source") || return 1
+
+    if [ -n "$hf_expect" ]; then
+        hf_expect=$(lower_of "$hf_expect")
+        case "$hf_expect" in
+            *[!0-9a-f]*) printf 'ERROR: invalid --sha256 hex\n' >&2; return 1 ;;
+        esac
+        if [ "${#hf_expect}" -ne 64 ]; then
+            printf 'ERROR: --sha256 must be 64 hex characters\n' >&2
+            return 1
+        fi
+        if [ "$hf_src_sha" != "$hf_expect" ]; then
+            printf 'ERROR: source sha256 does not match --sha256\n' >&2
+            return 1
+        fi
+    fi
+    if is_font_target "$hf_target" && ! sfnt_magic_ok "$hf_source"; then
+        printf 'ERROR: invalid SFNT magic for font target: %s\n' "$hf_source" >&2
+        return 1
+    fi
+
+    ensure_dirs || return 1
+    check_free_space "$hf_source" || return 1
+
+    hf_stage="$STAGING_DIR/$hf_id"
+    if [ -e "$hf_stage" ]; then
+        printf 'ERROR: staging id already exists: %s\n' "$hf_id" >&2
+        return 1
+    fi
+    hf_stage_fail() {
+        rm -rf "$hf_stage" 2>/dev/null
+        printf 'ERROR: %s\n' "$1" >&2
+        return 1
+    }
+    mkdir -p "$hf_stage/payload/$hf_rel_dir" || { hf_stage_fail "failed to create staging dir"; return 1; }
+    cp -L "$hf_source" "$hf_stage/payload/$hf_target" || { hf_stage_fail "failed to copy source into staging"; return 1; }
+    hf_dst="$hf_stage/payload/$hf_target"
+    hf_dst_sha=$(sha256_of "$hf_dst") || { hf_stage_fail "failed to hash staged copy"; return 1; }
+    hf_dst_size=$(size_of "$hf_dst") || { hf_stage_fail "failed to size staged copy"; return 1; }
+    if [ "$hf_dst_sha" != "$hf_src_sha" ] || [ "$hf_dst_size" != "$hf_src_size" ]; then
+        hf_stage_fail "staged copy differs from source"
+        return 1
+    fi
+    if is_font_target "$hf_target" && ! sfnt_magic_ok "$hf_dst"; then
+        hf_stage_fail "staged font failed SFNT magic check"
+        return 1
+    fi
+    printf '%s\t%s\t%s\tfile\n' "$hf_target" "$hf_dst_sha" "$hf_dst_size" \
+        > "$hf_stage/manifest.tsv" || { hf_stage_fail "failed to write manifest"; return 1; }
+    write_release_env "$hf_stage" "$hf_id" single none || { hf_stage_fail "failed to write release env"; return 1; }
+    printf 'STAGED_SINGLE id=%s target=%s\n' "$hf_id" "$hf_target"
+    return 0
+}
+
+cmd_commit() {
+    hf_id=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --id)
+                [ $# -ge 2 ] || { printf 'ERROR: --id requires a value\n' >&2; return 1; }
+                hf_id=$2
+                shift 2
+                ;;
+            *)
+                printf 'ERROR: unexpected argument: %s\n' "$1" >&2
+                return 1
+                ;;
+        esac
+    done
+    valid_id "$hf_id" || { printf 'ERROR: invalid release id\n' >&2; return 1; }
+    ensure_dirs || return 1
+    hf_stage="$STAGING_DIR/$hf_id"
+    hf_release="$RELEASES_DIR/$hf_id"
+    if [ ! -d "$hf_stage" ] || [ ! -f "$hf_stage/manifest.tsv" ]; then
+        printf 'ERROR: staged release not found: %s\n' "$hf_id" >&2
+        return 1
+    fi
+    if [ -e "$hf_release" ]; then
+        printf 'ERROR: release already exists: %s\n' "$hf_id" >&2
+        return 1
+    fi
+    verify_manifest "$hf_stage/manifest.tsv" "$hf_stage/payload" || return 1
+    mv "$hf_stage" "$hf_release" || return 1
+    write_pending apply "$hf_id" || return 1
+    printf 'COMMITTED id=%s\n' "$hf_id"
+    return 0
+}
+
+cmd_cancel() {
+    if [ -f "$STATE_FILES_DIR/pending.env" ]; then
+        rm -f "$STATE_FILES_DIR/pending.env" || return 1
+        printf 'CANCELLED\n'
+    else
+        printf 'NO_PENDING\n'
+    fi
+    return 0
+}
+
+cmd_rollback() {
+    hf_to=--to-empty
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --to-empty|--to-last-verified)
+                hf_to=$1
+                shift
+                ;;
+            *)
+                printf 'ERROR: unexpected argument: %s\n' "$1" >&2
+                return 1
+                ;;
+        esac
+    done
+    ensure_dirs || return 1
+    case "$hf_to" in
+        --to-empty)
+            write_pending clear none || return 1
+            printf 'PENDING_CLEAR\n'
+            return 0
+            ;;
+        --to-last-verified)
+            hf_id=$(env_get "$STATE_FILES_DIR/last_verified.env" RELEASE_ID) || \
+                { printf 'ERROR: no last verified release\n' >&2; return 1; }
+            valid_id "$hf_id" || { printf 'ERROR: invalid last verified release id\n' >&2; return 1; }
+            hf_release="$RELEASES_DIR/$hf_id"
+            verify_manifest "$hf_release/manifest.tsv" "$hf_release/payload" || return 1
+            write_pending apply "$hf_id" || return 1
+            printf 'PENDING_APPLY id=%s\n' "$hf_id"
+            return 0
+            ;;
+    esac
+}
+
+cmd_promote_pending() {
+    hf_ifs=$(printf '\t')
+    if [ -f "$MOD_DIR/disable" ] || [ -f "$MOD_DIR/remove" ]; then
+        printf 'SKIPPED module_disabled\n'
+        return 0
+    fi
+    if [ ! -f "$STATE_FILES_DIR/pending.env" ]; then
+        printf 'NO_PENDING\n'
+        return 0
+    fi
+    hf_action=$(env_get "$STATE_FILES_DIR/pending.env" ACTION) || {
+        fail_promote "pending.env has no ACTION"
+        return 1
+    }
+    hf_id=$(env_get "$STATE_FILES_DIR/pending.env" RELEASE_ID) || hf_id=none
+
+    case "$hf_action" in
+        clear)
+            rm -rf "$MOD_DIR/system" "$MOD_DIR/product" "$MOD_DIR/system_ext" \
+                   "$MOD_DIR/.system_next" || {
+                fail_promote "failed to clear module override tree"
+                return 1
+            }
+            write_boot_promoted clear none || return 1
+            rm -f "$STATE_FILES_DIR/pending.env" || return 1
+            printf 'PROMOTED_CLEAR\n'
+            return 0
+            ;;
+        apply)
+            valid_id "$hf_id" || {
+                fail_promote "invalid pending release id"
+                return 1
+            }
+            hf_release="$RELEASES_DIR/$hf_id"
+            if ! verify_manifest "$hf_release/manifest.tsv" "$hf_release/payload"; then
+                fail_promote "release payload verification failed: $hf_id"
+                return 1
+            fi
+
+            # post-fs-data may run under a strict umask (e.g. 0077); force
+            # world-readable modes so non-root apps and SystemUI can read fonts.
+            hf_old_umask=$(umask)
+            umask 0022
+            rm -rf "$MOD_DIR/.system_next" || {
+                fail_promote "failed to clean .system_next"
+                return 1
+            }
+            mkdir -p "$MOD_DIR/.system_next" || {
+                fail_promote "failed to create .system_next"
+                return 1
+            }
+            chmod 0755 "$MOD_DIR/.system_next" || {
+                fail_promote "failed to chmod .system_next"
+                return 1
+            }
+            while IFS="$hf_ifs" read -r hf_rel hf_sha hf_size hf_kind; do
+                [ -n "$hf_rel" ] || continue
+                hf_subrel=${hf_rel#system/}
+                hf_dst="$MOD_DIR/.system_next/$hf_subrel"
+                hf_parent=$(dirname "$hf_dst")
+                mkdir -p "$hf_parent" || {
+                    fail_promote "failed to create payload dir"
+                    return 1
+                }
+                chmod 0755 "$hf_parent" || {
+                    fail_promote "failed to chmod payload dir: $hf_rel"
+                    return 1
+                }
+                cp -L "$hf_release/payload/$hf_rel" "$hf_dst" || {
+                    fail_promote "failed to copy payload: $hf_rel"
+                    return 1
+                }
+                chmod 0644 "$hf_dst" || {
+                    fail_promote "failed to chmod payload: $hf_rel"
+                    return 1
+                }
+                hf_actual_sha=$(sha256_of "$hf_dst") || {
+                    fail_promote "failed to hash payload: $hf_rel"
+                    return 1
+                }
+                hf_actual_size=$(size_of "$hf_dst") || {
+                    fail_promote "failed to size payload: $hf_rel"
+                    return 1
+                }
+                if [ "$hf_actual_sha" != "$hf_sha" ] || [ "$hf_actual_size" != "$hf_size" ]; then
+                    fail_promote "copied payload mismatch: $hf_rel"
+                    return 1
+                fi
+            done < "$hf_release/manifest.tsv"
+            # Catch any intermediate directories created implicitly by mkdir -p.
+            find "$MOD_DIR/.system_next" -type d -exec chmod 0755 {} + || {
+                fail_promote "failed to normalize .system_next directory modes"
+                return 1
+            }
+            find "$MOD_DIR/.system_next" -type f -exec chmod 0644 {} + || {
+                fail_promote "failed to normalize .system_next file modes"
+                return 1
+            }
+            umask "$hf_old_umask"
+
+            hf_had_prev=0
+            if [ -e "$MOD_DIR/system" ] || [ -L "$MOD_DIR/system" ]; then
+                rm -rf "$MOD_DIR/.system_prev" || {
+                    fail_promote "failed to clean .system_prev"
+                    return 1
+                }
+                mv "$MOD_DIR/system" "$MOD_DIR/.system_prev" || {
+                    fail_promote "failed to back up current system tree"
+                    return 1
+                }
+                hf_had_prev=1
+            fi
+            if ! mv "$MOD_DIR/.system_next" "$MOD_DIR/system"; then
+                if [ "$hf_had_prev" = 1 ]; then
+                    mv "$MOD_DIR/.system_prev" "$MOD_DIR/system" 2>/dev/null
+                fi
+                fail_promote "failed to swap .system_next into system"
+                return 1
+            fi
+            rm -rf "$MOD_DIR/.system_prev" 2>/dev/null
+
+            for hf_part in product system_ext; do
+                hf_sub="$MOD_DIR/system/$hf_part"
+                hf_link="$MOD_DIR/$hf_part"
+                hf_sys_part=$(safe_sys_path "/$hf_part")
+                hf_sys_link=$(safe_sys_path "/system/$hf_part")
+                if [ -L "$hf_link" ]; then
+                    rm -f "$hf_link" || {
+                        fail_promote "failed to remove stale link: $hf_part"
+                        return 1
+                    }
+                fi
+                if [ -d "$hf_sub" ] && [ -d "$hf_sys_part" ] && [ -L "$hf_sys_link" ]; then
+                    if [ ! -e "$hf_link" ]; then
+                        ln -s "./system/$hf_part" "$hf_link" || {
+                            fail_promote "failed to create partition link: $hf_part"
+                            return 1
+                        }
+                    fi
+                fi
+            done
+
+            write_boot_promoted apply "$hf_id" || return 1
+            rm -f "$STATE_FILES_DIR/pending.env" "$STATE_FILES_DIR/last_error.txt" || return 1
+            printf 'PROMOTED_APPLY id=%s\n' "$hf_id"
+            return 0
+            ;;
+        *)
+            fail_promote "unsupported pending ACTION: $hf_action"
+            return 1
+            ;;
+    esac
+}
+
+cmd_verify() {
+    hf_ifs=$(printf '\t')
+    hf_boot="$STATE_FILES_DIR/boot_promoted.env"
+    if [ ! -f "$hf_boot" ]; then
+        printf 'ERROR: no boot_promoted state\n' >&2
+        return 1
+    fi
+    hf_action=$(env_get "$hf_boot" ACTION) || \
+        { printf 'ERROR: boot_promoted has no ACTION\n' >&2; return 1; }
+    hf_id=$(env_get "$hf_boot" RELEASE_ID) || hf_id=none
+
+    case "$hf_action" in
+        clear)
+            if [ -e "$MOD_DIR/system" ] || [ -L "$MOD_DIR/system" ]; then
+                set_error "verify clear: module system tree still present"
+                printf 'MISMATCH: module system tree still present\n' >&2
+                return 1
+            fi
+            write_active none clear none || return 1
+            rm -f "$hf_boot" || return 1
+            printf 'VERIFIED_CLEAR\n'
+            return 0
+            ;;
+        apply)
+            valid_id "$hf_id" || \
+                { printf 'ERROR: invalid boot_promoted release id\n' >&2; return 1; }
+            hf_release="$RELEASES_DIR/$hf_id"
+            if [ ! -f "$hf_release/manifest.tsv" ]; then
+                set_error "verify: manifest missing for $hf_id"
+                printf 'MISMATCH: manifest missing for %s\n' "$hf_id" >&2
+                return 1
+            fi
+            while IFS="$hf_ifs" read -r hf_rel hf_sha hf_size hf_kind; do
+                [ -n "$hf_rel" ] || continue
+                if ! valid_target "$hf_rel"; then
+                    set_error "verify: invalid target $hf_rel"
+                    printf 'MISMATCH: invalid target %s\n' "$hf_rel" >&2
+                    return 1
+                fi
+                hf_mapped=$(map_verify_path "$hf_rel") || return 1
+                if [ ! -f "$hf_mapped" ]; then
+                    set_error "verify: missing mounted file $hf_mapped"
+                    printf 'MISMATCH: missing %s\n' "$hf_mapped" >&2
+                    return 1
+                fi
+                hf_actual_sha=$(sha256_of "$hf_mapped") || return 1
+                hf_actual_size=$(size_of "$hf_mapped") || return 1
+                if [ "$hf_actual_sha" != "$hf_sha" ] || [ "$hf_actual_size" != "$hf_size" ]; then
+                    set_error "verify: checksum/size mismatch $hf_mapped"
+                    printf 'MISMATCH: checksum/size for %s\n' "$hf_mapped" >&2
+                    return 1
+                fi
+            done < "$hf_release/manifest.tsv"
+            hf_msha=$(sha256_of "$hf_release/manifest.tsv") || return 1
+            write_active "$hf_id" apply "$hf_msha" || return 1
+            write_last_verified "$hf_id" "$hf_msha" || return 1
+            rm -f "$hf_boot" || return 1
+            printf 'VERIFIED\n'
+            return 0
+            ;;
+        *)
+            printf 'ERROR: unsupported boot_promoted ACTION: %s\n' "$hf_action" >&2
+            return 1
+            ;;
+    esac
+}
+
+cmd_status() {
+    hf_baseline=$(env_get "$STATE_FILES_DIR/baseline.env" BASELINE_KIND) || hf_baseline=absent
+    hf_active=$(env_get "$STATE_FILES_DIR/active.env" RELEASE_ID) || hf_active=none
+    hf_pending_action=$(env_get "$STATE_FILES_DIR/pending.env" ACTION) || hf_pending_action=none
+    hf_pending_id=$(env_get "$STATE_FILES_DIR/pending.env" RELEASE_ID) || hf_pending_id=none
+    hf_last_verified=$(env_get "$STATE_FILES_DIR/last_verified.env" RELEASE_ID) || hf_last_verified=none
+    hf_boot_action=$(env_get "$STATE_FILES_DIR/boot_promoted.env" ACTION) || hf_boot_action=none
+    hf_boot_id=$(env_get "$STATE_FILES_DIR/boot_promoted.env" RELEASE_ID) || hf_boot_id=none
+    hf_disabled=0
+    if [ -f "$MOD_DIR/disable" ] || [ -f "$MOD_DIR/remove" ]; then
+        hf_disabled=1
+    fi
+    hf_payload=0
+    if [ -d "$MOD_DIR/system" ]; then
+        hf_payload=1
+    fi
+    hf_error=none
+    if [ -s "$STATE_FILES_DIR/last_error.txt" ]; then
+        hf_error=$(head -n 1 "$STATE_FILES_DIR/last_error.txt" | tr '\n' ' ')
+    fi
+    printf 'baseline=%s\n' "$hf_baseline"
+    printf 'active=%s\n' "$hf_active"
+    printf 'pending=%s:%s\n' "$hf_pending_action" "$hf_pending_id"
+    printf 'last_verified=%s\n' "$hf_last_verified"
+    printf 'boot_promoted=%s:%s\n' "$hf_boot_action" "$hf_boot_id"
+    printf 'module_disabled=%s\n' "$hf_disabled"
+    printf 'payload_present=%s\n' "$hf_payload"
+    printf 'last_error=%s\n' "$hf_error"
+    return 0
+}
+
+hf_cmd=
+if [ $# -gt 0 ]; then
+    hf_cmd=$1
+    shift
+fi
+
+case "$hf_cmd" in
+    init) cmd_init "$@" ;;
+    record-baseline) cmd_record_baseline "$@" ;;
+    stage-canary) cmd_stage_canary "$@" ;;
+    stage-single) cmd_stage_single "$@" ;;
+    commit) cmd_commit "$@" ;;
+    cancel) cmd_cancel "$@" ;;
+    rollback) cmd_rollback "$@" ;;
+    promote-pending) cmd_promote_pending "$@" ;;
+    verify) cmd_verify "$@" ;;
+    status) cmd_status "$@" ;;
+    *)
+        printf 'ERROR: unknown command: %s\n' "$hf_cmd" >&2
+        printf 'commands: init record-baseline stage-canary stage-single commit cancel rollback promote-pending verify status\n' >&2
+        exit 2
+        ;;
+esac
