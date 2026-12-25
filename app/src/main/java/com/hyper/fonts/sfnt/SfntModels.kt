@@ -1,0 +1,150 @@
+package com.hyper.fonts.sfnt
+
+import kotlin.math.min
+
+enum class FontContainerType { TTF, OTF, TTC }
+
+data class VariableAxis(
+    val tag: String,
+    val minValue: Float,
+    val defaultValue: Float,
+    val maxValue: Float,
+    val flags: Int,
+    val axisNameId: Int,
+    val displayName: String?,
+)
+
+data class NamedInstance(
+    val subfamilyNameId: Int,
+    val displayName: String?,
+    val coordinates: Map<String, Float>,
+)
+
+/** Inclusive Unicode code point interval; merged with adjacent/overlapping ranges. */
+data class UnicodeRange(val start: Int, val end: Int) {
+    init {
+        require(start <= end) { "invalid unicode range: $start..$end" }
+    }
+}
+
+data class CmapCoverage(
+    val formats: List<Int> = emptyList(),
+    val ranges: List<UnicodeRange> = emptyList(),
+) {
+    val primaryFormat: Int? get() = formats.maxOrNull()
+    val codepointCount: Long get() = ranges.sumOf { (it.end.toLong() - it.start.toLong()) + 1L }
+
+    fun supports(codePoint: Int): Boolean {
+        var low = 0
+        var high = ranges.lastIndex
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val range = ranges[mid]
+            when {
+                codePoint < range.start -> high = mid - 1
+                codePoint > range.end -> low = mid + 1
+                else -> return true
+            }
+        }
+        return false
+    }
+
+    fun countIn(low: Int, high: Int): Long {
+        if (low > high || ranges.isEmpty()) return 0L
+        var lo = 0
+        var hi = ranges.lastIndex
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (ranges[mid].end < low) lo = mid + 1 else hi = mid - 1
+        }
+        var total = 0L
+        for (i in lo..ranges.lastIndex) {
+            val range = ranges[i]
+            if (range.start > high) break
+            total += min(range.end.toLong(), high.toLong()) - maxOf(range.start.toLong(), low.toLong()) + 1L
+        }
+        return total
+    }
+}
+
+data class BlockCoverage(
+    val key: String,
+    val label: String,
+    val supported: Long,
+    val total: Long,
+) {
+    val ratio: Double get() = if (total > 0) supported.toDouble() / total.toDouble() else 0.0
+}
+
+/** Coverage of [SfntCoverageSpec.SAMPLE_TEXT]: unique code points only. */
+data class SampleCoverage(
+    val sampleText: String,
+    val totalUnique: Int,
+    val supportedCount: Int,
+    val missingCodePoints: List<Int>,
+) {
+    val coverageRatio: Double get() = if (totalUnique > 0) supportedCount.toDouble() / totalUnique.toDouble() else 1.0
+}
+
+enum class DeployabilityStatus { READY, PREVIEW_ONLY, INVALID }
+
+data class DeployabilityAssessment(
+    val status: DeployabilityStatus,
+    val previewable: Boolean,
+    val deployable: Boolean,
+    val reasons: List<String>,
+)
+
+data class FontFaceInfo(
+    val index: Int,
+    val sfntVersion: String,
+    val familyName: String? = null,
+    val chineseFamilyName: String? = null,
+    val subfamilyName: String? = null,
+    val fullName: String? = null,
+    val postScriptName: String? = null,
+    val versionString: String? = null,
+    val weightClass: Int? = null,
+    val isItalic: Boolean = false,
+    val isBold: Boolean = false,
+    val axes: List<VariableAxis> = emptyList(),
+    val namedInstances: List<NamedInstance> = emptyList(),
+    val cmap: CmapCoverage = CmapCoverage(),
+    val blockCoverages: List<BlockCoverage> = emptyList(),
+    val sampleCoverage: SampleCoverage = SampleCoverage(SfntCoverageSpec.SAMPLE_TEXT, 0, 0, emptyList()),
+    val tableTags: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+) {
+    val isVariable: Boolean get() = axes.isNotEmpty()
+}
+
+data class ParsedFontFile(
+    val containerType: FontContainerType,
+    val fileSizeBytes: Long,
+    val sha256: String,
+    val faces: List<FontFaceInfo>,
+    val deployability: DeployabilityAssessment,
+)
+
+data class CoverageBlockSpec(
+    val key: String,
+    val label: String,
+    val firstCodePoint: Int,
+    val lastCodePoint: Int,
+)
+
+/** Coverage blocks and mixed-script sample aligned with `probe/sfnt_inspector.py`. */
+object SfntCoverageSpec {
+    const val SAMPLE_TEXT = "今天 09:41，电量 85% · HyperFonts 你好，世界！￥128.00 𠮷 😊"
+
+    val COVERAGE_BLOCKS: List<CoverageBlockSpec> = listOf(
+        CoverageBlockSpec("basic_latin", "基础拉丁 (U+0021-007E)", 0x0021, 0x007E),
+        CoverageBlockSpec("digits", "数字 (U+0030-0039)", 0x0030, 0x0039),
+        CoverageBlockSpec("common_cjk_punctuation", "常用中文标点 (U+3000-303F, U+FF00-FFEF)", 0x3000, 0x303F),
+        CoverageBlockSpec("fullwidth_forms", "全角字符 (U+FF00-FFEF)", 0xFF00, 0xFFEF),
+        CoverageBlockSpec("cjk_unified_ideographs_bmp", "CJK 统一表意文字 BMP (U+4E00-9FFF)", 0x4E00, 0x9FFF),
+        CoverageBlockSpec("cjk_extension_b", "CJK 扩展 B (U+20000-2A6DF)", 0x20000, 0x2A6DF),
+        CoverageBlockSpec("symbols", "符号 (U+2000-206F, U+20A0-27BF)", 0x2000, 0x27BF),
+        CoverageBlockSpec("emoji", "Emoji 及补充平面图形 (U+1F000-1FAFF)", 0x1F000, 0x1FAFF),
+    )
+}
