@@ -14,6 +14,15 @@ interface HyperFontsCtlGateway {
         sha256: String,
         releaseId: String,
     ): CtlActionResult
+    suspend fun stageBundle(
+        releaseId: String,
+        entries: List<BundleEntry>,
+        configFingerprint: String? = null,
+    ): CtlActionResult = CtlActionResult(false, -1, "", "网关不支持 stageBundle")
+    suspend fun recordBaseline(mode: String = "default"): CtlActionResult =
+        CtlActionResult(false, -1, "", "网关不支持 recordBaseline")
+    suspend fun readBaselineXmlCopies(): Result<BaselineXmlCopies> =
+        Result.failure(IllegalStateException("网关不支持读取原始系统 XML 快照"))
     suspend fun commit(releaseId: String): CtlActionResult
     suspend fun cancel(): CtlActionResult
     suspend fun rollbackToEmpty(): CtlActionResult
@@ -67,6 +76,12 @@ class LibsuHyperFontsCtlClient(
 
         val statusText = if (ctlExecutable) runCommand(shell, "$quotedCtl status").stdout else null
         val parsedStatus = statusText?.let { CtlStatusParser.parse(it) }
+        // Older modules without `preflight` return non-zero; keep preflight = null without
+        // breaking the existing status view.
+        val preflightResult = if (ctlExecutable) runCommand(shell, "$quotedCtl preflight") else null
+        val parsedPreflight = preflightResult
+            ?.takeIf { it.success && it.stdout.isNotBlank() }
+            ?.let { PreflightParser.parse(it.stdout) }
 
         val quotedLegacyConfig = CtlCommandBuilder.quote(HyperFontsCtlContract.LEGACY_CONFIG_PATH)
         val configCheck = buildString {
@@ -97,7 +112,39 @@ class LibsuHyperFontsCtlClient(
             status = parsedStatus,
             vfsRuleStatus = vfsRuleStatus,
             error = error,
+            preflight = parsedPreflight,
         )
+    }
+
+    override suspend fun recordBaseline(mode: String): CtlActionResult =
+        execute(runCatching { CtlCommandBuilder.recordBaseline(mode) }.getOrElse { return rejected(it) })
+
+    override suspend fun stageBundle(
+        releaseId: String,
+        entries: List<BundleEntry>,
+        configFingerprint: String?,
+    ): CtlActionResult = execute(
+        runCatching { CtlCommandBuilder.stageBundle(releaseId, entries, configFingerprint) }
+            .getOrElse { return rejected(it) },
+    )
+
+    override suspend fun readBaselineXmlCopies(): Result<BaselineXmlCopies> = withContext(Dispatchers.IO) {
+        val shell = shellProvider()
+        if (!shell.isRoot) {
+            return@withContext Result.failure(IllegalStateException("未获得 Root 权限，无法读取原始系统 XML 快照"))
+        }
+        val quotedHyperFonts = CtlCommandBuilder.quote(HyperFontsCtlContract.BASELINE_XML_HYPER_FONTS)
+        val quotedFallback = CtlCommandBuilder.quote(HyperFontsCtlContract.BASELINE_XML_HYPER_FONT_FALLBACK)
+        val presence = runCommand(shell, "[ -s $quotedHyperFonts ] && [ -s $quotedFallback ]")
+        if (!presence.success) {
+            return@withContext Result.failure(IllegalStateException("原始系统 XML 快照不存在或为空，无法生成配置副本"))
+        }
+        val hyperFonts = runCommand(shell, "cat $quotedHyperFonts")
+        val fallback = runCommand(shell, "cat $quotedFallback")
+        if (!hyperFonts.success || hyperFonts.stdout.isBlank() || !fallback.success || fallback.stdout.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("读取原始系统 XML 快照失败"))
+        }
+        Result.success(BaselineXmlCopies(hyperFonts.stdout, fallback.stdout))
     }
 
     override suspend fun verify(): CtlActionResult =

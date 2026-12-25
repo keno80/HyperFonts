@@ -1,5 +1,6 @@
 package com.hyper.fonts.ctl
 
+import com.hyper.fonts.scheme.PreflightCheckInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -108,6 +109,209 @@ class HyperFontsCtlContractTest {
         assertRejected {
             CtlCommandBuilder.stageSingle("system/product/fonts/a.ttf", "/data/local/tmp/a.ttf", sha, "-bad")
         }
+    }
+
+    @Test
+    fun buildsNewWhitelistedCommandsAndRejectsInvalidArguments() {
+        assertEquals("preflight", CtlCommandBuilder.preflight())
+        assertEquals("record-baseline --mode 'default'", CtlCommandBuilder.recordBaseline())
+        assertEquals("record-baseline --mode 'theme_override'", CtlCommandBuilder.recordBaseline("theme_override"))
+        assertEquals("record-baseline --mode 'unknown'", CtlCommandBuilder.recordBaseline("unknown"))
+        for (invalid in listOf("", "foo", "DEFAULT", "default; id", "default --force")) {
+            assertRejected { CtlCommandBuilder.recordBaseline(invalid) }
+        }
+
+        val entries = listOf(
+            BundleEntry(HyperFontsCtlContract.TARGET_MISANS_VF, "/data/local/tmp/font.ttf", sha),
+            BundleEntry(
+                HyperFontsCtlContract.TARGET_HYPER_FONTS_XML,
+                "/data/local/tmp/hyper_fonts.xml", sha.uppercase(),
+            ),
+        )
+        assertEquals(
+            "stage-bundle --id 'bundle-1' --config-fingerprint '$sha' " +
+                "--entry 'system/product/fonts/MiSansVF.ttf' '/data/local/tmp/font.ttf' '$sha' " +
+                "--entry 'system/system_ext/etc/hyper_fonts.xml' '/data/local/tmp/hyper_fonts.xml' '${sha.uppercase()}'",
+            CtlCommandBuilder.stageBundle("bundle-1", entries, sha),
+        )
+        assertEquals(
+            "stage-bundle --id 'bundle-1' " +
+                "--entry 'system/product/fonts/MiSansVF.ttf' '/data/local/tmp/font.ttf' '$sha'",
+            CtlCommandBuilder.stageBundle("bundle-1", entries.take(1)),
+        )
+        assertEquals(
+            "stage-bundle --id 'bundle-1' " +
+                "--entry 'system/product/fonts/MiSansVF.ttf' '/data/local/tmp/font.ttf' '$sha'",
+            CtlCommandBuilder.stageBundle("bundle-1", entries.take(1), ""),
+        )
+
+        assertRejected { CtlCommandBuilder.stageBundle("../escape", entries.take(1)) }
+        assertRejected { CtlCommandBuilder.stageBundle("bundle-1", emptyList()) }
+        assertRejected {
+            CtlCommandBuilder.stageBundle(
+                "bundle-1",
+                List(17) { BundleEntry(HyperFontsCtlContract.TARGET_MISANS_VF, "/data/local/tmp/font.ttf", sha) },
+            )
+        }
+        assertRejected {
+            CtlCommandBuilder.stageBundle(
+                "bundle-1",
+                listOf(
+                    BundleEntry(HyperFontsCtlContract.TARGET_MISANS_VF, "/data/local/tmp/font.ttf", sha),
+                    BundleEntry(HyperFontsCtlContract.TARGET_MISANS_VF, "/data/local/tmp/font2.ttf", sha),
+                ),
+            )
+        }
+        assertRejected {
+            CtlCommandBuilder.stageBundle(
+                "bundle-1",
+                listOf(BundleEntry("data/system/theme/fonts/evil.ttf", "/data/local/tmp/font.ttf", sha)),
+            )
+        }
+        assertRejected {
+            CtlCommandBuilder.stageBundle(
+                "bundle-1",
+                listOf(BundleEntry(HyperFontsCtlContract.TARGET_MISANS_VF, "/data/local/tmp/font.ttf; id", sha)),
+            )
+        }
+        assertRejected {
+            CtlCommandBuilder.stageBundle(
+                "bundle-1",
+                listOf(BundleEntry(HyperFontsCtlContract.TARGET_MISANS_VF, "/data/local/tmp/font.ttf", "bad")),
+            )
+        }
+        assertRejected { CtlCommandBuilder.stageBundle("bundle-1", entries.take(1), "not-a-sha256") }
+        assertRejected { CtlCommandBuilder.stageBundle("bundle-1", entries.take(1), sha.drop(1)) }
+
+        assertEquals("/data/adb/hyperfonts/baseline_xml/hyper_fonts.xml", HyperFontsCtlContract.BASELINE_XML_HYPER_FONTS)
+        assertEquals(
+            "/data/adb/hyperfonts/baseline_xml/hyper_font_fallback.xml",
+            HyperFontsCtlContract.BASELINE_XML_HYPER_FONT_FALLBACK,
+        )
+        assertEquals("system/product/fonts/MiSansVF.ttf", HyperFontsCtlContract.TARGET_MISANS_VF)
+        assertEquals("system/system_ext/etc/hyper_fonts.xml", HyperFontsCtlContract.TARGET_HYPER_FONTS_XML)
+        assertEquals("system/system_ext/etc/hyper_font_fallback.xml", HyperFontsCtlContract.TARGET_HYPER_FONT_FALLBACK_XML)
+    }
+
+    @Test
+    fun parsesFullPreflightReport() {
+        val text = """
+            theme_override=0
+            theme_fonts_dir=0
+            theme_webview_target=absent
+            misans_overlay_target=/product/fonts/MiSansVF.ttf
+            product_misansvf_sha256=$sha
+            config_fingerprint=$sha
+            baseline_config_fingerprint=$sha
+            config_fingerprint_status=match
+            baseline_xml_ready=1
+            module_disabled=0
+        """.trimIndent()
+        val report = PreflightParser.parse(text)
+        assertFalse(report.themeOverride)
+        assertFalse(report.themeFontsDir)
+        assertEquals("absent", report.themeWebviewTarget)
+        assertEquals("/product/fonts/MiSansVF.ttf", report.misansOverlayTarget)
+        assertEquals(sha, report.productMisansVfSha256)
+        assertEquals(sha, report.configFingerprint)
+        assertEquals(sha, report.baselineConfigFingerprint)
+        assertEquals(ConfigFingerprintStatus.MATCH, report.configFingerprintStatus)
+        assertTrue(report.baselineXmlReady)
+        assertFalse(report.moduleDisabled)
+        assertTrue(report.warnings.isEmpty())
+
+        for (status in listOf("changed" to ConfigFingerprintStatus.CHANGED,
+            "no_baseline" to ConfigFingerprintStatus.NO_BASELINE,
+            "unknown" to ConfigFingerprintStatus.UNKNOWN)) {
+            assertEquals(status.second, PreflightParser.parse(
+                text.replace("config_fingerprint_status=match", "config_fingerprint_status=${status.first}"),
+            ).configFingerprintStatus)
+        }
+    }
+
+    @Test
+    fun preflightParserFailsClosedOnMissingAndMalformedFields() {
+        val empty = PreflightParser.parse("")
+        assertTrue(empty.themeOverride)
+        assertTrue(empty.moduleDisabled)
+        assertFalse(empty.baselineXmlReady)
+        assertFalse(empty.themeFontsDir)
+        assertEquals(ConfigFingerprintStatus.UNKNOWN, empty.configFingerprintStatus)
+        assertEquals(10, empty.warnings.size)
+
+        val weird = PreflightParser.parse(
+            listOf(
+                "theme_override=yes",
+                "theme_fonts_dir=2",
+                "theme_webview_target=/data/system/theme/fonts/a.ttf",
+                "misans_overlay_target=absent",
+                "product_misansvf_sha256=unknown",
+                "config_fingerprint=broken",
+                "baseline_config_fingerprint=absent",
+                "config_fingerprint_status=surprise",
+                "baseline_xml_ready=maybe",
+                "module_disabled=nope",
+                "garbage-line",
+                "theme_override=1",
+            ),
+        )
+        assertTrue(weird.themeOverride)
+        assertTrue(weird.moduleDisabled)
+        assertFalse(weird.themeFontsDir)
+        assertFalse(weird.baselineXmlReady)
+        assertEquals(ConfigFingerprintStatus.UNKNOWN, weird.configFingerprintStatus)
+        assertTrue(weird.warnings.any { it.contains("重复的 preflight 键") })
+        assertTrue(weird.warnings.any { it.contains("忽略无法解析的 preflight 行") })
+        assertTrue(weird.warnings.any { it.contains("config_fingerprint 不是合法") })
+        assertTrue(weird.warnings.any { it.contains("未知的 config_fingerprint_status") })
+    }
+
+    @Test
+    fun snapshotToPreflightCheckInputNeverFailsOpen() {
+        val unknown = DeviceModuleSnapshot(
+            rootGranted = true,
+            ctlAvailable = true,
+            ctlExecutable = true,
+            status = CtlStatusParser.parse("module_disabled=0"),
+            vfsRuleStatus = VfsRuleStatus.VFS_ENABLED,
+        )
+        assertFalse(unknown.status!!.moduleDisabled)
+        assertEquals(
+            PreflightCheckInput(
+                rootGranted = true, ctlExecutable = true, moduleDisabled = false,
+                themeOverrideActive = true, vfsRuleEnabled = true,
+                configFingerprintChanged = false, baselineXmlReady = false,
+            ),
+            unknown.toPreflightCheckInput(),
+        )
+        // Missing preflight still fails closed via themeOverrideActive and baselineXmlReady.
+        assertTrue(unknown.toPreflightCheckInput().themeOverrideActive)
+        assertFalse(unknown.toPreflightCheckInput().baselineXmlReady)
+
+        val basePreflight = PreflightParser.parse(
+            "theme_override=0\ntheme_fonts_dir=0\nconfig_fingerprint_status=match\nbaseline_xml_ready=1\nmodule_disabled=0",
+        )
+        val healthy = unknown.copy(preflight = basePreflight)
+        assertEquals(
+            PreflightCheckInput(
+                rootGranted = true, ctlExecutable = true, moduleDisabled = false,
+                themeOverrideActive = false, vfsRuleEnabled = true,
+                configFingerprintChanged = false, baselineXmlReady = true,
+            ),
+            healthy.toPreflightCheckInput(),
+        )
+
+        val changed = healthy.copy(
+            preflight = basePreflight.copy(configFingerprintStatus = ConfigFingerprintStatus.CHANGED),
+            vfsRuleStatus = VfsRuleStatus.nonVfs("overlay"),
+        )
+        assertTrue(changed.toPreflightCheckInput().configFingerprintChanged)
+        assertFalse(changed.toPreflightCheckInput().vfsRuleEnabled)
+
+        val unknownFingerprint = healthy.copy(
+            preflight = basePreflight.copy(configFingerprintStatus = ConfigFingerprintStatus.UNKNOWN),
+        )
+        assertTrue(unknownFingerprint.toPreflightCheckInput().configFingerprintChanged)
     }
 
     @Test
