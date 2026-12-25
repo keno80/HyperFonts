@@ -102,9 +102,9 @@ python probe/run_probe.py
 python -m unittest discover -s probe -v
 ```
 
-### 4.2 后续 Android 工程分层验证原则（避免小改动反复耗时）
-- **日常小改动 / 单模块迭代 / 审计返工（默认）**：只跑受影响模块的单测（如 `:app:testDebugUnitTest`）；需要真机快验时编译 `:app:assembleDebug`（跳过 R8 混淆与资源压缩）。
-- **最终定稿验收 / 跨模块重构 / 提交发布前**：再运行全量单测 + `:app:assembleRelease`（含 R8 混淆与资源压缩）。
+### 4.2 分层验证原则（避免小改动反复耗时）
+- **小功能点 / 局部迭代 / 审计返工（默认）**：**不要运行全量单元测试**，仅做语法/编译快验或运行受影响的单个测试类/测试方法（如 `--tests ...` 或单个 unittest 方法）；需要真机快验时仅编译 `:app:assembleDebug`（跳过 R8 混淆与资源压缩）。
+- **本轮全部功能点完成后 / 最终定稿验收 / 跨模块重构 / 发布前**：再统一运行全量单元测试（`module/`、`probe/`、`:app:testDebugUnitTest`）及 `:app:assembleRelease`（含 R8 混淆与资源压缩）。
 - 单元测试与 Gradle 编译打包由执行子代理完成，主控仅审计 diff 与执行真机只读/安装验收。
 
 ### 4.3 Git 推送禁用交互提示（按功能点提交后推送）
