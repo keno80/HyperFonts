@@ -10,7 +10,7 @@
 | M1 | 最小 Systemless 挂载验证：单文件覆盖、撤销、重启生效与显示验收 | 已完成 |
 | M2 | Android 客户端基础：字体导入、元数据解析与实时预览 | 已完成 |
 | M3 | 方案发布与恢复：独立暂存、完整校验、字重映射、重启生效与系统字体恢复 | 已完成 |
-| M4 | 稳定性验收：异常处理、配置指纹变化复扫、完整真机验证与发布准备 | 进行中（待开始实测与收尾） |
+| M4 | 稳定性验收：异常处理、配置指纹变化复扫、完整真机验证与发布准备 | 已完成 |
 
 ## M0 已完成 · 仓库骨架与真机只读探测
 
@@ -65,6 +65,14 @@
   - 真机验证覆盖默认基线记录、双 XML `+200 wght` 副本、三文件原子暂存和运行态隔离、重启前撤销、重启发布、非 Root SHA-256 核验、恢复出厂与回退上一份已验证方案；详细脱敏结论见 [docs/m3-validation-report.md](./docs/m3-validation-report.md)。
   - 已确认本次改写 XML `stylevalue` 未改变 MiSansVF 实际渲染粗细；原因与未验证项见报告，转入 M4 专项评估。
 
+## M4 已完成 · 稳定性验收、可变字体链路与发布准备
+
+- 暂存异常注入 9 项均以 `rc=1` 安全失败，`staging/` 无残留，状态与三个现网覆盖文件 SHA-256 不变；OTA 指纹变化会阻断暂存及开机过期 release，原生效方案保持完好。
+- 修复 `record-baseline` 错用 `compute_config_fingerprint` 的问题，改为复用 `effective_config_fingerprint`；回归单测与真机 `config_fingerprint_status=match` 验证通过。
+- 实测非 VFS `overlay + disable_umount = true` 可兼容绕过 `kernel_umount`，但会全局关闭 umount 隐藏；VFS 仍为首选。
+- HyperOS 4 粗细滑块以 `key_miui_font_weight_scale` 显式传入可变字体轴坐标：保留联动应覆盖可变 TTF；锁定字重应以 `tools/font_inspector.py instantiate` 静态化后单文件覆盖。主题管理器覆盖优先于 VFS，保持暂存前置阻断。
+- `v0.1.0`（`versionCode=4`）发布包已刷入真机并通过 `rollback --to-empty` 重启恢复；最终 `verify=VERIFIED_CLEAR`，非 Root 三目标文件摘要恢复出厂。详细脱敏结论见 [docs/m4-validation-report.md](./docs/m4-validation-report.md)。
+
 ## 已完成决策
 
 - 包名 / Application ID / Namespace：`com.hyper.fonts`。
@@ -76,6 +84,9 @@
 - 隐私边界：`local/`、`probe/out/` 与字体二进制全部忽略，公开仓库仅存脱敏结论。
 - M1 发布与覆盖策略：运行期只写 `pending`、开机 `post-fs-data`（先于元模块 `metamount.sh`）校验并安全切换载荷，CLI 运行期不改动 `$MOD_DIR/system`；同名覆盖单个实体文件 `/product/fonts/MiSansVF.ttf` 可行，主用 `Hybrid Mount 6.3.0` VFS 规则（`[rules.hyperfonts] default_mode = "vfs"`）规避 `kernel_umount`；生效判据以非 Root 校验值、`/proc/<pid>/maps` 与界面目视为准，不使用 `dumpsys font`。
 - HyperOS 4 字重链路：真机实证 `/product/etc/misans_variable_fonts.xml` 通过 `operation="prepend"` 与 `supportedAxes="wght"` 声明动态可变字体，并由 `key_miui_font_weight_scale` 动态选轴；仅改写 `hyper_fonts.xml` / `hyper_font_fallback.xml` 的 `stylevalue` 无法改变 `MiSansVF.ttf` 实际渲染粗细。该渲染链路与粗细滑块联动移交 M4 专项评估。
+- M4 指纹判定：`record-baseline` 复用 `effective_config_fingerprint`，避免活跃 XML 覆盖被误认为系统基线；OTA 指纹变化时拒绝暂存并隔离过期 release。
+- M4 元模块兼容：无 VFS 支持时可用 `overlay + disable_umount = true` 绕过 `kernel_umount`，但全局关闭 umount 隐藏会降低其他模块的 Root 隐蔽性；优先使用 `[rules.hyperfonts] default_mode = "vfs"`。
+- M4 字重与覆盖优先级：保留滑块联动用可变 TTF 单文件覆盖，锁定字重用离线 `instantiate` 静态化后单文件覆盖；主题管理器字体覆盖高于 VFS，需由 `preflight` 阻断发布。
 
 ## 待办清单
 
@@ -102,7 +113,7 @@
 
 - [x] M3 代码与工具实现、全量离线验收与打包（`module/` 原子暂存与开机快照、`com.hyper.fonts.scheme` 方案与 XML 副本引擎、`FontSchemePublisher` 与受限网关、Miuix 界面闭环、`tools/font_inspector.py`，122 项离线单测与 Debug/Release/M3 模块包通过）。
 - [x] M3 真机刷入 `hyperfonts-m3.zip` 与重启闭环实测：记录基线与 XML 快照、发布方案、重启前撤销、重启后非 Root 核验、恢复系统默认与回退上一份已验证方案；报告见 [docs/m3-validation-report.md](./docs/m3-validation-report.md)。
-- [ ] M4 可变字体专项验证：手动拖动 HyperOS 粗细滑块并验证自定义可变字体联动；评估 `misans_variable_fonts.xml` 覆盖/调整与字体轴默认值改写方案。
-- [ ] M4 覆盖优先级验证：主题管理器覆盖开启时，验证其与 Systemless VFS 模块的优先级。
-- [ ] M4 稳定性验证：配置指纹变化复扫（OTA 模拟）、暂存异常注入，以及非 VFS 元模块绕过 `kernel_umount` 的兼容性。
-- [ ] M4 发布准备：同步 `module.prop` 版本号与 `README.md` 项目状态，并完成最终发布检查。
+- [x] M4 可变字体专项验证：手动拖动 HyperOS 粗细滑块并验证可变字体轴联动；评估 `misans_variable_fonts.xml` 覆盖与字体轴默认值改写方案。
+- [x] M4 覆盖优先级验证：主题管理器覆盖开启时，验证其与 Systemless VFS 模块的优先级及暂存阻断。
+- [x] M4 稳定性验证：配置指纹变化复扫（OTA 模拟）、暂存异常注入，以及非 VFS 元模块绕过 `kernel_umount` 的兼容性。
+- [x] M4 发布准备：同步 `module.prop` 版本号与 `README.md` 项目状态，并完成最终发布检查。
