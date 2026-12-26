@@ -2,19 +2,25 @@
 
 ## 0. 会话启用规则（必读）
 
-读取 `C:/Users/admin/.t3/custom/orchestrator/SKILL.md`，在当前会话中启用该规则；**但本文件（`AGENTS.md`）中的模型与子代理配置优先级高于任何 Skill（含 `orchestrator/SKILL.md`）或全局默认规则，冲突时一律以本文件为准**：
+- **外部 Skill 启用与缺失兜底**：若 `C:/Users/admin/.t3/custom/orchestrator/SKILL.md` 存在，则读取并在当前会话中启用该规则；若该文件不存在，则无需等待或报错，直接使用本文件（`AGENTS.md`）中的主控与子代理协作约束继续工作。**无论该 Skill 是否存在，本文件（`AGENTS.md`）中的模型与子代理配置优先级始终高于任何 Skill（含 `orchestrator/SKILL.md`）或全局默认规则，冲突时一律以本文件为准**。
 
 - **主控推理强度覆写**：主控模型（Gemini Neon）的 Reasoning 仅使用 `Medium` 即可（无需 `High`）。
+
+- **主控与子代理闭环协作约束（最高优先级，覆写 `orchestrator/SKILL.md` 中的默认分工与验收规则）**：
+  - **主控职责**：负责方案规划、向子代理梳理任务目标与约束并发布任务；子代理完成后，主控必须审核子代理的任务执行情况，梳理并审查子代理产出的代码/文档 diff 与验证结果，发现问题则退回修改；同时仅执行轻量只读检查与真机只读/安装验收。**主控严禁亲自编写业务代码、文档或执行 Gradle 测试/打包**。
+  - **子代理职责**：承担所有代码、脚本、文档编写与重构、单元测试及 Gradle 编译打包；任务完成后必须向主控清晰汇报任务执行情况、改动范围与执行结果。
+
 - **执行子代理模型与回退顺序覆写（最高优先级，严格按以下 6 档顺序）**：
   - 仅在当前模型出现明确额度耗尽、限流或不可用时顺次自动回退至下一顺位；本顺序覆写 `orchestrator/SKILL.md` 中的默认执行模型与回退列表。
     1. `acpRegistry_codebuddy_code`（`driverKind: acpRegistry`） / `hy4.1-flash`（`thought_level: high`）
     2. `acpRegistry_codebuddy_code`（`driverKind: acpRegistry`） / `hy4.1-flash-paid`（`thought_level: high`）
     3. `acpRegistry_codebuddy_code`（`driverKind: acpRegistry`） / `glm-5.3-flash`（`thought_level: high`）
     4. `acpRegistry_codebuddy_code`（`driverKind: acpRegistry`） / `deepseek-v4.1-flash`（`thought_level: high`）
-    5. `codex_cctq`（`driverKind: codex`） / `gpt-6-luna`（`reasoningEffort: high`）
-    6. `antigravity`（`driverKind: antigravity`） / `gemini-helium`（`thought_level: high`）
+    5. `codex_cctq`（若当前环境无 `codex_cctq` 则直接使用 `codex`，`driverKind: codex`） / `gpt-6-luna`（`reasoningEffort: high`）
+    6. `antigravity`（`driverKind: antigravity`） / `gemini-helium`（`thought_level: high`，若目标模型不支持该参数则省略直接派发）
+  - **能力目录与推理参数兼容规则**：判定某模型是否可用前，若能力目录缓存未包含对应模型，应先通过 `orchestrator_capabilities` 刷新（`refresh: true`）再确认；若目标模型在能力清单中未声明 `thought_level`（或对应推理参数），派发时不强制传递该参数，直接派发由子代理模型自行确认。
   - **默认串行调度规则**：子代理任务默认严格串行执行，同一时间仅运行 1 个执行子代理，避免并发触发模型频控或文件冲突；除非用户明确要求并行，否则不得同时分派多个执行子代理。本规则覆写 `orchestrator/SKILL.md` 中的默认并发上限。
-  - **分工边界**：所有代码、脚本、文档编写与重构、单元测试及 Gradle 编译打包均由上述顺序中的当前可用执行子代理完成；**主控严禁亲自编写业务代码或执行 Gradle 测试/打包**，仅负责方案规划、委派、代码 diff 审计、轻量只读检查与真机只读/安装验收。本规则覆写 `orchestrator/SKILL.md` 中的默认子代理与测试验收分工。
+
 - **功能与进度文档**：查看当前里程碑、已完成决策、待办规划请阅读 [PROGRESS.md](./PROGRESS.md)；每次完成里程碑、重要修复或关键决策后，同步更新该文档。
 
 ---
