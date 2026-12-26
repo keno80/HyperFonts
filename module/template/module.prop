@@ -1,6 +1,6 @@
 id=hyperfonts
 name=HyperFonts
-version=v0.1.0-m1
-versionCode=1
+version=v0.1.0
+versionCode=4
 author=HyperFonts
-description=Systemless font override framework for HyperOS; M1 minimal mount validation with staged, verified releases.
+description=Systemless font manager module for HyperOS 4 (SukiSU Ultra) with staged, verified releases and safe rollback.

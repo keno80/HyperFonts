@@ -460,7 +460,7 @@ cmd_record_baseline() {
     else
         hf_prod_sha=unknown
     fi
-    hf_cfg_fp=$(compute_config_fingerprint) || return 1
+    hf_cfg_fp=$(effective_config_fingerprint) || return 1
 
     if [ "$HF_THEME_EXISTS" = 1 ] || [ "$hf_mode" = theme_override ]; then
         hf_kind=current_visible

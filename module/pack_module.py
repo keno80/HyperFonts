@@ -15,7 +15,7 @@ from pathlib import Path
 
 MODULE_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = MODULE_DIR / "template"
-DEFAULT_OUTPUT = MODULE_DIR.parent / "local" / "dist" / "hyperfonts-m1.zip"
+DEFAULT_OUTPUT = MODULE_DIR.parent / "local" / "dist" / "hyperfonts-v0.1.0.zip"
 
 FIXED_DATE_TIME = (1980, 1, 1, 0, 0, 0)
 REQUIRED_FILES = frozenset(

@@ -160,7 +160,7 @@ class ModuleFixture(unittest.TestCase):
 class TestPackModule(unittest.TestCase):
     def test_pack_structure_lf_and_unix_permissions(self) -> None:
         with tempfile.TemporaryDirectory(prefix="hyperfonts-pack-") as out_dir:
-            output = Path(out_dir) / "hyperfonts-m1.zip"
+            output = Path(out_dir) / "hyperfonts-v0.1.0.zip"
             proc = subprocess.run(
                 [sys.executable, str(PACK_SCRIPT), "--output", str(output)],
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -189,8 +189,8 @@ class TestPackModule(unittest.TestCase):
                 for expected_line in (
                     "id=hyperfonts",
                     "name=HyperFonts",
-                    "version=v0.1.0-m1",
-                    "versionCode=1",
+                    "version=v0.1.0",
+                    "versionCode=4",
                     "author=HyperFonts",
                     "description=",
                 ):
@@ -994,6 +994,46 @@ class TestM3BundleAndPreflight(ModuleFixture):
         self.assertEqual("1", pf["baseline_xml_ready"])
         self.assertEqual(main_xml, (self.state_dir / "baseline_xml" / "hyper_fonts.xml").read_bytes())
         self.assertEqual(fallback_xml, (self.state_dir / "baseline_xml" / "hyper_font_fallback.xml").read_bytes())
+
+    def test_record_baseline_uses_boot_fingerprint_under_active_xml_overlay(self) -> None:
+        self.clean_default_font_state()
+        self.write_sys_xml("/system_ext/etc/hyper_fonts.xml", "<familyset>factory-main</familyset>")
+        self.write_sys_xml("/system_ext/etc/hyper_font_fallback.xml", "<familyset>factory-fallback</familyset>")
+
+        # Boot captures the real pre-mount partition fingerprint.
+        self.post_fs_data()
+        boot_env = (self.state_dir / "runtime" / "boot_config_fingerprint.env").read_text(encoding="utf-8")
+        boot_fp = next(
+            line.split("=", 1)[1]
+            for line in boot_env.splitlines()
+            if line.startswith("CONFIG_FINGERPRINT=")
+        )
+        self.assertRegex(boot_fp, r"^[0-9a-f]{64}$")
+
+        # Active XML overlay makes the live sysroot look different from the partition.
+        (self.mod_dir / "system" / "system_ext" / "etc").mkdir(parents=True)
+        self.write_sys_xml("/system_ext/etc/hyper_fonts.xml", "<familyset>overlaid-main</familyset>")
+        self.write_sys_xml("/system_ext/etc/hyper_font_fallback.xml", "<familyset>overlaid-fallback</familyset>")
+        overlaid_fp = sha256_hex(
+            (
+                "/system_ext/etc/hyper_fonts.xml=" + sha256_hex(b"<familyset>overlaid-main</familyset>") + "\n"
+                "/system_ext/etc/hyper_font_fallback.xml=" +
+                sha256_hex(b"<familyset>overlaid-fallback</familyset>") + "\n"
+                "/product/etc/mi_fonts_customization.xml=absent\n"
+                "/product/etc/misans_variable_fonts.xml=absent\n"
+            ).encode("utf-8")
+        )
+        self.assertNotEqual(boot_fp, overlaid_fp)
+
+        # Re-scanning baseline must preserve the boot fingerprint, not the overlaid one.
+        self.ctl("record-baseline", "--mode", "default")
+        pf = self.preflight()
+        self.assertEqual("match", pf["config_fingerprint_status"])
+        self.assertEqual(boot_fp, pf["config_fingerprint"])
+        self.assertEqual(boot_fp, pf["baseline_config_fingerprint"])
+        self.assertNotEqual(overlaid_fp, pf["baseline_config_fingerprint"])
+        baseline_env = (self.state_dir / "state" / "baseline.env").read_text(encoding="utf-8")
+        self.assertIn(f"CONFIG_FINGERPRINT={boot_fp}", baseline_env)
 
     def test_snapshot_system_xml_self_heals_incomplete_cached_xml(self) -> None:
         self.clean_default_font_state()
