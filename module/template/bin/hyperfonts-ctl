@@ -395,12 +395,21 @@ snapshot_system_xml() {
     fi
     hf_cur_fp=$(effective_config_fingerprint) || return 1
     if [ -n "$hf_snap_fp" ] && [ "$hf_snap_fp" = "$hf_cur_fp" ]; then
-        return 0
+        hf_cache_complete=1
+        for hf_name in hyper_fonts.xml hyper_font_fallback.xml; do
+            hf_src=$(safe_sys_path "/system_ext/etc/$hf_name")
+            if [ -f "$hf_src" ] && [ ! -s "$hf_snap_dir/$hf_name" ]; then
+                hf_cache_complete=0
+                break
+            fi
+        done
+        if [ "$hf_cache_complete" -eq 1 ]; then
+            return 0
+        fi
     fi
     mkdir -p "$hf_snap_dir" || return 1
-    for hf_pair in "$hf_x1|hyper_fonts.xml" "$hf_x2|hyper_font_fallback.xml"; do
-        hf_src=${hf_pair%%|*}
-        hf_name=${hf_pair##*|}
+    for hf_name in hyper_fonts.xml hyper_font_fallback.xml; do
+        hf_src=$(safe_sys_path "/system_ext/etc/$hf_name")
         if [ -f "$hf_src" ]; then
             atomic_write_file "$hf_snap_dir/$hf_name" < "$hf_src" || return 1
         else

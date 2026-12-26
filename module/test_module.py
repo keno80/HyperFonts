@@ -995,8 +995,85 @@ class TestM3BundleAndPreflight(ModuleFixture):
         self.assertEqual(main_xml, (self.state_dir / "baseline_xml" / "hyper_fonts.xml").read_bytes())
         self.assertEqual(fallback_xml, (self.state_dir / "baseline_xml" / "hyper_font_fallback.xml").read_bytes())
 
+    def test_snapshot_system_xml_self_heals_incomplete_cached_xml(self) -> None:
+        self.clean_default_font_state()
+        self.ctl("init")
+        main_xml = b"<familyset>factory-main</familyset>"
+        fallback_xml = b"<familyset>factory-fallback</familyset>"
+        self.write_sys_xml("/system_ext/etc/hyper_fonts.xml", main_xml.decode("utf-8"))
+        self.write_sys_xml("/system_ext/etc/hyper_font_fallback.xml", fallback_xml.decode("utf-8"))
+        self.ctl("record-baseline", "--mode", "default")
+        cfg_fp = self.preflight()["config_fingerprint"]
+        self.assertEqual("1", self.preflight()["baseline_xml_ready"])
+
+        snap_dir = self.state_dir / "baseline_xml"
+        main_snap = snap_dir / "hyper_fonts.xml"
+        fallback_snap = snap_dir / "hyper_font_fallback.xml"
+        self.assertEqual(main_xml, main_snap.read_bytes())
+        self.assertEqual(fallback_xml, fallback_snap.read_bytes())
+
+        def break_cache() -> None:
+            main_snap.unlink()
+            fallback_snap.unlink()
+            (snap_dir / "fingerprint.env").write_text(
+                f"CONFIG_FINGERPRINT={cfg_fp}\nCAPTURED_AT=19700101T000000Z\n",
+                encoding="utf-8",
+            )
+            self.assertEqual("0", self.preflight()["baseline_xml_ready"])
+
+        def assert_healed() -> None:
+            self.assertEqual(main_xml, main_snap.read_bytes())
+            self.assertEqual(fallback_xml, fallback_snap.read_bytes())
+            self.assertEqual("1", self.preflight()["baseline_xml_ready"])
+
+        # Matching fingerprint but missing XML copies must not short-circuit.
+        break_cache()
+        self.ctl("record-baseline", "--mode", "default")
+        assert_healed()
+
+        # Partial cache (only one XML missing) must also be repaired.
+        main_snap.unlink()
+        self.assertEqual("0", self.preflight()["baseline_xml_ready"])
+        self.ctl("record-baseline", "--mode", "default")
+        assert_healed()
+
+        # Same self-healing path via post-fs-data / promote-pending.
+        break_cache()
+        self.post_fs_data()
+        trace = (self.state_dir / "runtime" / "boot_trace.log").read_text(encoding="utf-8")
+        self.assertIn("promote-pending rc=0", trace)
+        self.assertNotIn("Is a directory", trace)
+        assert_healed()
+
 
 class TestShellSyntax(unittest.TestCase):
+    def test_no_unescaped_pipe_in_parameter_truncation(self) -> None:
+        # mksh treats an unescaped | inside ${var%%...} / ${var##...} as
+        # extended-glob alternation, silently yielding empty strings.
+        scripts = sorted(
+            path for path in TEMPLATE_DIR.rglob("*")
+            if path.is_file() and (
+                path.suffix == ".sh"
+                or path.parent.name == "bin"
+                or path.read_bytes().startswith(b"#!/system/bin/sh\n")
+            )
+        )
+        self.assertTrue(scripts)
+        self.assertTrue(set(SHELL_SCRIPTS) <= {
+            str(path.relative_to(TEMPLATE_DIR)).replace("\\", "/") for path in scripts
+        })
+        expansion_re = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*([%#]{1,2})([^}]*)\}")
+        for path in scripts:
+            rel = str(path.relative_to(TEMPLATE_DIR)).replace("\\", "/")
+            with self.subTest(script=rel):
+                text = path.read_text(encoding="utf-8")
+                for match in expansion_re.finditer(text):
+                    self.assertNotRegex(
+                        match.group(2),
+                        r"(?<!\\)\|",
+                        f"{rel}: mksh alternation in parameter truncation: {match.group(0)}",
+                    )
+
     def test_sh_n_all_scripts(self) -> None:
         for rel in SHELL_SCRIPTS:
             with self.subTest(script=rel):
