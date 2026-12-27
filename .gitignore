@@ -9,6 +9,7 @@ probe/out/
 
 # ===== Gradle / Android =====
 .gradle/
+.cxx/
 build/
 local.properties
 *.apk
