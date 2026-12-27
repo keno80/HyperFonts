@@ -1,5 +1,7 @@
 package com.hyper.fonts.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,8 +13,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -22,6 +29,7 @@ import com.hyper.fonts.ctl.DeviceModuleSnapshot
 import com.hyper.fonts.ctl.toPreflightCheckInput
 import com.hyper.fonts.scheme.DeploymentPlanValidator
 import com.hyper.fonts.scheme.HyperOsWeightSpec
+import com.hyper.fonts.scheme.StaticInstantiateCommandBuilder
 import com.hyper.fonts.scheme.WeightMappingConfig
 import com.hyper.fonts.scheme.WeightMappingEngine
 import com.hyper.fonts.scheme.WeightMappingMode
@@ -40,169 +48,292 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import kotlin.math.roundToInt
 
-/** Weight mapping mode editor: system default / simple offset / per-core-weight pro overrides. */
+/** HyperOS 4 weight strategy: single-file override, offline static instantiation, or experimental XML mapping. */
 @Composable
 fun WeightMappingSection(
     wghtAxis: VariableAxis?,
     mappingConfig: WeightMappingConfig,
     onMappingConfigChange: (WeightMappingConfig) -> Unit,
     onApplyPreviewWght: (Float) -> Unit,
+    originalDisplayName: String,
+    currentPreviewWght: Float?,
+    staticWeightClass: Int?,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
     Column(modifier = modifier.fillMaxWidth()) {
-        SmallTitle(text = "字重映射模式", modifier = Modifier.padding(top = 4.dp))
+        SmallTitle(text = "HyperOS 4 字重策略", modifier = Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(8.dp))
         Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
             if (wghtAxis == null) {
                 Text(
-                    text = "静态字体不含 wght 可变轴，将仅采用同名覆盖，不改写系统 XML 字重映射。",
+                    text = "当前为静态字体（usWeightClass = ${staticWeightClass ?: "未知"}），" +
+                        "不含 wght 可变轴。将采用单文件同名覆盖 /product/fonts/MiSansVF.ttf，" +
+                        "可直接锁定当前字重；系统粗细滑块不会动态改变笔画粗细。",
                     fontSize = 13.sp,
                     color = colors.onSurfaceVariantSummary,
                 )
                 return@Card
             }
 
+            val effectiveWght = (currentPreviewWght ?: wghtAxis.defaultValue)
+                .takeIf { it.isFinite() } ?: 400f
+            val instantiateCommand = StaticInstantiateCommandBuilder.buildCommand(
+                originalDisplayName,
+                effectiveWght,
+            )
+            val context = LocalContext.current
+            var copiedCommand by remember(instantiateCommand) { mutableStateOf(false) }
+
+            Text(
+                text = "路径 1 · 保留系统粗细滑块联动（推荐）",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "直接单文件覆盖 /product/fonts/MiSansVF.ttf（零 XML 覆盖），" +
+                    "部署重启后可在「系统设置 → 字体样式和大小」拖动粗细滑块实时调节字重。",
+                fontSize = 12.sp,
+                color = colors.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = "路径 2 · 锁定目标字重（离线静态化）",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "拖动上方「可变轴试调」的 wght 滑块选定目标粗细（当前 ${formatStyleValue(effectiveWght)}），" +
+                    "可在开发机运行以下命令静态化（移除 fvar），再将生成的静态 TTF 导入本应用单文件覆盖：",
+                fontSize = 12.sp,
+                color = colors.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val modes = listOf(
-                    WeightMappingMode.KEEP_SYSTEM_DEFAULT to "保持系统默认",
-                    WeightMappingMode.SIMPLE to "简单模式",
-                    WeightMappingMode.PRO to "专业模式",
+                Text(
+                    text = instantiateCommand,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = colors.onSurface,
                 )
-                modes.forEach { (mode, label) ->
-                    val selected = mappingConfig.mode == mode
-                    TextButton(
-                        text = label,
-                        onClick = { onMappingConfigChange(mappingConfig.copy(mode = mode)) },
-                        modifier = Modifier.padding(end = 2.dp),
-                        colors = if (selected) ButtonDefaults.textButtonColorsPrimary()
-                        else ButtonDefaults.textButtonColors(),
-                    )
-                }
+            }
+            Spacer(Modifier.height(6.dp))
+            TextButton(
+                text = "复制静态化命令",
+                onClick = {
+                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("HyperFonts instantiate", instantiateCommand))
+                    copiedCommand = true
+                },
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
+            if (copiedCommand) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "已复制到剪贴板",
+                    fontSize = 12.sp,
+                    color = colors.primary,
+                )
             }
 
-            val resolvedResult = remember(wghtAxis, mappingConfig) {
-                WeightMappingEngine.resolve(wghtAxis, mappingConfig)
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(10.dp))
+
+            var showExperimentalXml by remember(wghtAxis) {
+                mutableStateOf(mappingConfig.mode != WeightMappingMode.KEEP_SYSTEM_DEFAULT)
             }
-            val resolved = resolvedResult.getOrNull()
+            TextButton(
+                text = if (showExperimentalXml) "收起实验性 XML 映射" else "展开实验性 XML 映射",
+                onClick = { showExperimentalXml = !showExperimentalXml },
+            )
+            if (!showExperimentalXml && mappingConfig.mode != WeightMappingMode.KEEP_SYSTEM_DEFAULT) {
+                Spacer(Modifier.height(4.dp))
+                TextButton(
+                    text = "切回推荐单文件覆盖",
+                    onClick = { onMappingConfigChange(WeightMappingConfig()) },
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+            }
+            if (showExperimentalXml) {
+                Spacer(Modifier.height(8.dp))
+                ExperimentalXmlMappingContent(
+                    wghtAxis = wghtAxis,
+                    mappingConfig = mappingConfig,
+                    onMappingConfigChange = onMappingConfigChange,
+                    onApplyPreviewWght = onApplyPreviewWght,
+                )
+            }
+        }
+    }
+}
 
-            when (mappingConfig.mode) {
-                WeightMappingMode.KEEP_SYSTEM_DEFAULT -> {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "11 档映射摘要（系统档位 → 字体 wght）",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.onSurface,
-                    )
+/** Legacy XML weight mapping editor, retained for compatibility research and unusual axis ranges. */
+@Composable
+private fun ExperimentalXmlMappingContent(
+    wghtAxis: VariableAxis,
+    mappingConfig: WeightMappingConfig,
+    onMappingConfigChange: (WeightMappingConfig) -> Unit,
+    onApplyPreviewWght: (Float) -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    Text(
+        text = "M4 真机实测确认：HyperOS 4 由系统粗细滑块显式控制可变字体 wght 轴，" +
+            "仅改写 hyper_fonts.xml / hyper_font_fallback.xml 的 stylevalue 对 MiSansVF.ttf 渲染粗细无效；" +
+            "以下选项仅保留用于兼容性研究或非常规轴范围测试。",
+        fontSize = 12.sp,
+        color = colors.error,
+    )
+    Spacer(Modifier.height(10.dp))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val modes = listOf(
+            WeightMappingMode.KEEP_SYSTEM_DEFAULT to "保持系统默认",
+            WeightMappingMode.SIMPLE to "简单模式",
+            WeightMappingMode.PRO to "专业模式",
+        )
+        modes.forEach { (mode, label) ->
+            val selected = mappingConfig.mode == mode
+            TextButton(
+                text = label,
+                onClick = { onMappingConfigChange(mappingConfig.copy(mode = mode)) },
+                modifier = Modifier.padding(end = 2.dp),
+                colors = if (selected) ButtonDefaults.textButtonColorsPrimary()
+                else ButtonDefaults.textButtonColors(),
+            )
+        }
+    }
+
+    val resolvedResult = remember(wghtAxis, mappingConfig) {
+        WeightMappingEngine.resolve(wghtAxis, mappingConfig)
+    }
+    val resolved = resolvedResult.getOrNull()
+
+    when (mappingConfig.mode) {
+        WeightMappingMode.KEEP_SYSTEM_DEFAULT -> {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "11 档映射摘要（系统档位 → 字体 wght）",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            if (resolved != null) {
+                MappingEntriesText(resolved.entries)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (resolved.requiresXmlOverlay) {
+                        "超出 [150, 700] 的档位已裁剪，需要挂载 HyperOS XML 配置副本。"
+                    } else {
+                        "与 HyperOS 默认映射 [150, 700] 一致，仅同名覆盖，无需 XML 配置副本。"
+                    },
+                    fontSize = 12.sp,
+                    color = if (resolved.requiresXmlOverlay) colors.error else colors.onSurfaceVariantSummary,
+                )
+                resolved.warnings.forEach { warning ->
                     Spacer(Modifier.height(4.dp))
-                    if (resolved != null) {
-                        MappingEntriesText(resolved.entries)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = if (resolved.requiresXmlOverlay) {
-                                "超出 [150, 700] 的档位已裁剪，需要挂载 HyperOS XML 配置副本。"
-                            } else {
-                                "与 HyperOS 默认映射 [150, 700] 一致，仅同名覆盖，无需 XML 配置副本。"
-                            },
-                            fontSize = 12.sp,
-                            color = if (resolved.requiresXmlOverlay) colors.error else colors.onSurfaceVariantSummary,
-                        )
-                        resolved.warnings.forEach { warning ->
-                            Spacer(Modifier.height(4.dp))
-                            Text("• $warning", fontSize = 12.sp, color = colors.error)
-                        }
-                    }
+                    Text("• $warning", fontSize = 12.sp, color = colors.error)
                 }
+            }
+        }
 
-                WeightMappingMode.SIMPLE -> {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "整体粗细偏移：${mappingConfig.simpleOffset.roundToInt()}",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.onSurface,
+        WeightMappingMode.SIMPLE -> {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "整体粗细偏移：${mappingConfig.simpleOffset.roundToInt()}",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Slider(
+                value = mappingConfig.simpleOffset,
+                onValueChange = { value ->
+                    onMappingConfigChange(
+                        mappingConfig.copy(simpleOffset = (value / 10f).roundToInt() * 10f),
                     )
-                    Spacer(Modifier.height(4.dp))
+                },
+                valueRange = -200f..200f,
+                steps = 39,
+            )
+            TextButton(
+                text = "重置为 0",
+                onClick = { onMappingConfigChange(mappingConfig.copy(simpleOffset = 0f)) },
+            )
+            Spacer(Modifier.height(6.dp))
+            MappingResultDetails(
+                resolved = resolved,
+                error = resolvedResult.exceptionOrNull()?.message,
+                onApplyPreviewWght = onApplyPreviewWght,
+            )
+        }
+
+        WeightMappingMode.PRO -> {
+            val baseline = remember(wghtAxis) { WeightMappingEngine.baselineForAxis(wghtAxis) }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "核心档位独立 wght（范围 ${formatStyleValue(wghtAxis.minValue)} – " +
+                    "${formatStyleValue(wghtAxis.maxValue)}）",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "未覆盖档位以基准映射自动补齐（100 / 200 / 350 / 900 / 950）；" +
+                    "11 档结果将实时校验轴范围与单调不减。",
+                fontSize = 12.sp,
+                color = colors.onSurfaceVariantSummary,
+            )
+            HyperOsWeightSpec.CORE_WEIGHTS.forEach { weight ->
+                val current = mappingConfig.proOverrides[weight] ?: baseline.getValue(weight)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "系统档位 $weight → wght ${formatStyleValue(current)}" +
+                        if (mappingConfig.proOverrides.containsKey(weight)) "（已覆写）" else "（基准）",
+                    fontSize = 13.sp,
+                    color = colors.onSurface,
+                )
+                if (wghtAxis.minValue < wghtAxis.maxValue) {
                     Slider(
-                        value = mappingConfig.simpleOffset,
+                        value = current.coerceIn(wghtAxis.minValue, wghtAxis.maxValue),
                         onValueChange = { value ->
                             onMappingConfigChange(
-                                mappingConfig.copy(simpleOffset = (value / 10f).roundToInt() * 10f),
+                                mappingConfig.copy(
+                                    proOverrides = mappingConfig.proOverrides + (weight to value),
+                                ),
                             )
                         },
-                        valueRange = -200f..200f,
-                        steps = 39,
-                    )
-                    TextButton(
-                        text = "重置为 0",
-                        onClick = { onMappingConfigChange(mappingConfig.copy(simpleOffset = 0f)) },
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    MappingResultDetails(
-                        resolved = resolved,
-                        error = resolvedResult.exceptionOrNull()?.message,
-                        onApplyPreviewWght = onApplyPreviewWght,
-                    )
-                }
-
-                WeightMappingMode.PRO -> {
-                    val baseline = remember(wghtAxis) { WeightMappingEngine.baselineForAxis(wghtAxis) }
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "核心档位独立 wght（范围 ${formatStyleValue(wghtAxis.minValue)} – " +
-                            "${formatStyleValue(wghtAxis.maxValue)}）",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.onSurface,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "未覆盖档位以基准映射自动补齐（100 / 200 / 350 / 900 / 950）；" +
-                            "11 档结果将实时校验轴范围与单调不减。",
-                        fontSize = 12.sp,
-                        color = colors.onSurfaceVariantSummary,
-                    )
-                    HyperOsWeightSpec.CORE_WEIGHTS.forEach { weight ->
-                        val current = mappingConfig.proOverrides[weight] ?: baseline.getValue(weight)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "系统档位 $weight → wght ${formatStyleValue(current)}" +
-                                if (mappingConfig.proOverrides.containsKey(weight)) "（已覆写）" else "（基准）",
-                            fontSize = 13.sp,
-                            color = colors.onSurface,
-                        )
-                        if (wghtAxis.minValue < wghtAxis.maxValue) {
-                            Slider(
-                                value = current.coerceIn(wghtAxis.minValue, wghtAxis.maxValue),
-                                onValueChange = { value ->
-                                    onMappingConfigChange(
-                                        mappingConfig.copy(
-                                            proOverrides = mappingConfig.proOverrides + (weight to value),
-                                        ),
-                                    )
-                                },
-                                valueRange = wghtAxis.minValue..wghtAxis.maxValue,
-                            )
-                        }
-                    }
-                    TextButton(
-                        text = "恢复基准映射",
-                        onClick = { onMappingConfigChange(mappingConfig.copy(proOverrides = emptyMap())) },
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    MappingResultDetails(
-                        resolved = resolved,
-                        error = resolvedResult.exceptionOrNull()?.message,
-                        onApplyPreviewWght = onApplyPreviewWght,
+                        valueRange = wghtAxis.minValue..wghtAxis.maxValue,
                     )
                 }
             }
+            TextButton(
+                text = "恢复基准映射",
+                onClick = { onMappingConfigChange(mappingConfig.copy(proOverrides = emptyMap())) },
+            )
+            Spacer(Modifier.height(6.dp))
+            MappingResultDetails(
+                resolved = resolved,
+                error = resolvedResult.exceptionOrNull()?.message,
+                onApplyPreviewWght = onApplyPreviewWght,
+            )
         }
     }
 }
@@ -244,6 +375,7 @@ fun SchemePublishSection(
                     preflight = snapshot?.toPreflightCheckInput(),
                 )
             }
+            val hasWghtAxis = parsedFile.faces.getOrNull(faceIndex)?.axes?.any { it.tag == "wght" } == true
 
             Text(
                 text = "目标部署方式",
@@ -253,11 +385,16 @@ fun SchemePublishSection(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = if (validation.needsXmlOverlay) {
-                    "同名覆盖 /product/fonts/MiSansVF.ttf + HyperOS XML 配置副本" +
-                        "（/system_ext/etc/hyper_fonts.xml、hyper_font_fallback.xml）"
-                } else {
-                    "同名覆盖 /product/fonts/MiSansVF.ttf（不改写系统 XML 字重映射）"
+                text = when {
+                    validation.needsXmlOverlay ->
+                        "实验性 · 同名覆盖 /product/fonts/MiSansVF.ttf + HyperOS XML 配置副本" +
+                            "（/system_ext/etc/hyper_fonts.xml、hyper_font_fallback.xml；" +
+                            "注意 HyperOS 4 实测该副本不改变 MiSansVF 渲染粗细）"
+                    hasWghtAxis ->
+                        "推荐 · 单文件同名覆盖 /product/fonts/MiSansVF.ttf" +
+                            "（保留 HyperOS 4 粗细滑块联动，零 XML 覆盖）"
+                    else ->
+                        "单文件同名覆盖 /product/fonts/MiSansVF.ttf（静态字体，锁定当前字重）"
                 },
                 fontSize = 12.sp,
                 color = colors.onSurfaceVariantSummary,

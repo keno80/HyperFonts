@@ -394,6 +394,9 @@ fun FontPreviewScreen(
                         axisValues["wght"] = value.coerceIn(wghtAxis.minValue, wghtAxis.maxValue)
                     }
                 },
+                originalDisplayName = record.originalDisplayName,
+                currentPreviewWght = axisSnapshot["wght"] ?: wghtAxis?.defaultValue,
+                staticWeightClass = face?.weightClass,
             )
         }
 
