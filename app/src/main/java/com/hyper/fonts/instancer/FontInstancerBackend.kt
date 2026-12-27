@@ -32,6 +32,7 @@ object NativeFontInstancer : FontInstancerBackend {
         }
     }
 
+    @JvmStatic
     external fun nativeInstantiate(
         inputPath: String,
         outputPath: String,
@@ -40,8 +41,10 @@ object NativeFontInstancer : FontInstancerBackend {
         axisValues: FloatArray,
     ): String?
 
+    @JvmStatic
     external fun nativeHarfBuzzVersion(): String
 
+    @Synchronized
     override fun instantiate(
         inputFile: File,
         outputFile: File,
@@ -95,6 +98,7 @@ object NativeFontInstancer : FontInstancerBackend {
         }
     }
 
+    @Synchronized
     override fun engineInfo(): String {
         if (!libraryLoaded) {
             return "HarfBuzz Native 未加载：${loadError ?: "未知原因"}"
