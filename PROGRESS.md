@@ -11,6 +11,7 @@
 | M2 | Android 客户端基础：字体导入、元数据解析与实时预览 | 已完成 |
 | M3 | 方案发布与恢复：独立暂存、完整校验、字重映射、重启生效与系统字体恢复 | 已完成 |
 | M4 | 稳定性验收：异常处理、配置指纹变化复扫、完整真机验证与发布准备 | 已完成 |
+| v0.2.0 | 客户端迭代：兼容通道识别、字重策略 UI 对齐 M4 实证、生效高亮与手动重启入口 | 已完成 |
 
 ## M0 已完成 · 仓库骨架与真机只读探测
 
@@ -73,6 +74,16 @@
 - HyperOS 4 粗细滑块以 `key_miui_font_weight_scale` 显式传入可变字体轴坐标：保留联动应覆盖可变 TTF；锁定字重应以 `tools/font_inspector.py instantiate` 静态化后单文件覆盖。主题管理器覆盖优先于 VFS，保持暂存前置阻断。
 - `v0.1.0`（`versionCode=4`）发布包已刷入真机并通过 `rollback --to-empty` 重启恢复；最终 `verify=VERIFIED_CLEAR`，非 Root 三目标文件摘要恢复出厂。详细脱敏结论见 [docs/m4-validation-report.md](./docs/m4-validation-report.md)。
 
+## v0.2.0 客户端迭代（已完成）
+
+客户端版本升级至 `v0.2.0`（`versionCode=2`），模块保持 `v0.1.0`（`versionCode=4`）未改动。本轮仅迭代客户端只读识别与交互引导，不变更发布契约与挂载策略。
+
+1. **兼容通道与只读状态识别**：识别非 VFS 兼容通道（`overlay + disable_umount = true`）予以放行，并附带全局关闭 umount 隐藏、降低其他模块 Root 隐蔽性的风险提示，仍优先推荐 `[rules.hyperfonts] default_mode = "vfs"`；模块状态页展示只读模块版本与 HyperOS 4 系统字体状态（`key_miui_font_weight_scale`、`is_default_font`）。
+2. **预览页字重策略 UI 对齐 M4 实证**：突出「可变 TTF 单文件覆盖保留滑块联动」与「离线静态化锁定字重 + 当前预览 `wght` 命令联动复制」两条路径；实验性 XML 映射默认折叠并标明 HyperOS 4 实测限制（仅改写 `stylevalue` 不改变实际渲染粗细）。
+3. **字体库生效高亮与手动重启入口**：字体库零 Root 非阻塞 SHA-256 生效字体高亮，区分「当前生效方案 / 系统当前字体 / 当前设备字体」；待生效态提供「稍后重启 / 立即重启（二次确认）」手动入口，严守绝不自动重启。
+
+- **全量离线验收**：共 139 项单测全部通过（`probe/` 28、`tools/` 8、`module/` 26、`:app:testDebugUnitTest` 77，无失败/错误/跳过）；`:app:assembleDebug` 与 `:app:assembleRelease`（含 R8 混淆、资源压缩与 `lintVitalRelease`）构建通过。
+
 ## 已完成决策
 
 - 包名 / Application ID / Namespace：`com.hyper.fonts`。
@@ -87,6 +98,7 @@
 - M4 指纹判定：`record-baseline` 复用 `effective_config_fingerprint`，避免活跃 XML 覆盖被误认为系统基线；OTA 指纹变化时拒绝暂存并隔离过期 release。
 - M4 元模块兼容：无 VFS 支持时可用 `overlay + disable_umount = true` 绕过 `kernel_umount`，但全局关闭 umount 隐藏会降低其他模块的 Root 隐蔽性；优先使用 `[rules.hyperfonts] default_mode = "vfs"`。
 - M4 字重与覆盖优先级：保留滑块联动用可变 TTF 单文件覆盖，锁定字重用离线 `instantiate` 静态化后单文件覆盖；主题管理器字体覆盖高于 VFS，需由 `preflight` 阻断发布。
+- v0.2.0 客户端交付：仅升级客户端至 `v0.2.0`（`versionCode=2`），模块仍为 `v0.1.0`（`versionCode=4`）；全量离线验收 139 项单测与 Debug/Release 构建全部通过，绝不自动重启。
 
 ## 待办清单
 
@@ -117,3 +129,4 @@
 - [x] M4 覆盖优先级验证：主题管理器覆盖开启时，验证其与 Systemless VFS 模块的优先级及暂存阻断。
 - [x] M4 稳定性验证：配置指纹变化复扫（OTA 模拟）、暂存异常注入，以及非 VFS 元模块绕过 `kernel_umount` 的兼容性。
 - [x] M4 发布准备：同步 `module.prop` 版本号与 `README.md` 项目状态，并完成最终发布检查。
+- [x] v0.2.0 客户端迭代与全量离线验收：客户端升级 `v0.2.0`（`versionCode=2`），兼容通道/只读状态识别、字重策略 UI 对齐 M4 实证、字体库生效高亮与二次确认手动重启入口；139 项离线单测（`probe/` 28 + `tools/` 8 + `module/` 26 + `:app:testDebugUnitTest` 77）及 Debug/Release 构建全部通过。

@@ -2,7 +2,7 @@
 
 HyperFonts 是面向小米 17 Pro Max 的系统字体管理工具。用户可在 Android App 中导入字体、调整字重并预览，保存方案后重启手机，由 SukiSU Ultra 配合元模块加载自定义字体。
 
-**M0–M4 均已完成。** 已在小米 17 Pro Max / HyperOS 4 / Android 17 上完成真机闭环验证，当前模块版本为 `v0.1.0`（`versionCode=4`）。
+**M0–M4 均已完成。** 已在小米 17 Pro Max / HyperOS 4 / Android 17 上完成真机闭环验证，当前客户端版本为 `v0.2.0`（`versionCode=2`），模块版本为 `v0.1.0`（`versionCode=4`）。
 
 ## 首版范围
 
@@ -17,11 +17,13 @@ HyperFonts 是面向小米 17 Pro Max 的系统字体管理工具。用户可在
 
 首版不做热更新、单独指定应用字体或跨 ROM 适配，也不依赖 Zygisk、LSPosed 或常驻 Root 服务。
 
-主用元模块配置为 `[rules.hyperfonts] default_mode = "vfs"`，以规避 `kernel_umount` 对覆盖挂载的影响。无 VFS 支持时可选 `overlay` 配合 `disable_umount = true` 作为兼容回退；该设置会全局关闭元模块的 umount 隐藏，降低其他模块的 Root 隐蔽性。
+主用元模块配置为 `[rules.hyperfonts] default_mode = "vfs"`，以规避 `kernel_umount` 对覆盖挂载的影响。无 VFS 支持时可选 `overlay` 配合 `disable_umount = true` 作为兼容回退，客户端会识别该通道并提示其全局关闭 umount 隐藏、降低其他模块 Root 隐蔽性的风险；模块状态页同时展示只读模块版本与系统字体状态（`key_miui_font_weight_scale`、`is_default_font`）。
 
 ## HyperOS 4 字重调节
 
-HyperOS 4 粗细滑块通过 `key_miui_font_weight_scale` 控制可变字体的 `wght` 轴。需要保留系统滑块联动时，使用含 `wght` 轴的可变 TTF 单文件覆盖；需要固定某个字重时，先用 `tools/font_inspector.py instantiate` 离线静态化，再单文件覆盖。主题管理器字体覆盖优先于 HyperFonts VFS，发布前需切回系统默认字体。
+HyperOS 4 粗细滑块通过 `key_miui_font_weight_scale` 控制可变字体的 `wght` 轴。需要保留系统滑块联动时，使用含 `wght` 轴的可变 TTF 单文件覆盖；需要固定某个字重时，先用 `tools/font_inspector.py instantiate` 离线静态化，再单文件覆盖，并可复制与当前预览 `wght` 联动的命令。实验性 XML 映射默认折叠（HyperOS 4 实测仅改写 `stylevalue` 不改变实际渲染粗细）。主题管理器字体覆盖优先于 HyperFonts VFS，发布前需切回系统默认字体。
+
+字体库以零 Root 非阻塞 SHA-256 高亮当前生效字体，区分「当前生效方案 / 系统当前字体 / 当前设备字体」；待生效态提供「稍后重启 / 立即重启（二次确认）」手动入口，绝不自动重启。
 
 ## 预期使用流程
 
