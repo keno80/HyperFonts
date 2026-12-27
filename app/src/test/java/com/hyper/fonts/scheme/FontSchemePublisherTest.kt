@@ -44,6 +44,7 @@ class FontSchemePublisherTest {
         var stagedFingerprint: String? = null
         var stagedContents: Map<String, String> = emptyMap()
         var commitId: String? = null
+        var rebootCalls: Int = 0
 
         override suspend fun queryDeviceStatus(): DeviceModuleSnapshot =
             snapshot ?: error("snapshot not configured")
@@ -90,6 +91,11 @@ class FontSchemePublisherTest {
         override suspend fun cancel(): CtlActionResult = CtlActionResult(true, 0, "", "")
         override suspend fun rollbackToEmpty(): CtlActionResult = CtlActionResult(true, 0, "", "")
         override suspend fun rollbackToLastVerified(): CtlActionResult = CtlActionResult(true, 0, "", "")
+        override suspend fun rebootDevice(): CtlActionResult {
+            rebootCalls++
+            events.add("rebootDevice")
+            return CtlActionResult(true, 0, "", "")
+        }
     }
 
     private fun preflightText(
@@ -209,6 +215,7 @@ class FontSchemePublisherTest {
         )
         assertNull(gateway.stagedFingerprint)
         assertEquals(releaseId, gateway.commitId)
+        assertEquals(0, gateway.rebootCalls)
         assertFalse(File(work, releaseId).exists())
     }
 
@@ -269,6 +276,7 @@ class FontSchemePublisherTest {
             assertFalse("$label 应被阻断", result.success)
             assertTrue("$label 应给出 blockers", result.blockers.isNotEmpty())
             assertTrue("$label 不应执行任何写命令: ${gateway.events}", gateway.events.isEmpty())
+            assertEquals("$label 不应触发重启", 0, gateway.rebootCalls)
         }
 
         val otfGateway = FakeGateway(baselineXml = baselineCopies())
@@ -362,6 +370,7 @@ class FontSchemePublisherTest {
         assertTrue(stageResult.message.contains("config fingerprint mismatch"))
         assertEquals(listOf("readBaselineXmlCopies", "stageBundle:$releaseId"), stageFail.events)
         assertNull(stageFail.commitId)
+        assertEquals(0, stageFail.rebootCalls)
         assertFalse(File(work, releaseId).exists())
 
         val commitFail = FakeGateway(
@@ -376,7 +385,27 @@ class FontSchemePublisherTest {
         assertFalse(commitResult.success)
         assertTrue(commitResult.message.contains("保存字体方案失败"))
         assertEquals(releaseId, commitFail.commitId)
+        assertEquals(0, commitFail.rebootCalls)
         assertFalse(File(work, releaseId).exists())
+    }
+
+    @Test
+    fun explicitRebootIsRecordedByGatewayButNeverTriggeredByPublish() = runBlocking {
+        val (font, parsed) = writeFakeFont()
+        val gateway = FakeGateway(commitResult = CtlActionResult(false, 9, "", "commit denied"))
+        val result = FontSchemePublisher(gateway).publish(
+            parsedFont = parsed, fontFile = font, selectedFaceIndex = 0,
+            mappingConfig = WeightMappingConfig(mode = WeightMappingMode.KEEP_SYSTEM_DEFAULT),
+            snapshot = snapshot(), workDir = workDir(), releaseId = "scheme-no-reboot",
+        )
+        assertFalse(result.success)
+        assertEquals(0, gateway.rebootCalls)
+        assertFalse(gateway.events.contains("rebootDevice"))
+
+        // Proves FakeGateway records explicit reboot calls rather than silently ignoring them.
+        assertTrue(gateway.rebootDevice().success)
+        assertEquals(1, gateway.rebootCalls)
+        assertEquals("rebootDevice", gateway.events.last())
     }
 
     @Test

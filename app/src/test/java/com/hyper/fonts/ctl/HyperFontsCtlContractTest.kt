@@ -95,6 +95,11 @@ class HyperFontsCtlContractTest {
     }
 
     @Test
+    fun rebootCommandIsFixedWithoutAnyExternalArguments() {
+        assertEquals("svc power reboot", HyperFontsCtlContract.REBOOT_COMMAND)
+    }
+
+    @Test
     fun commandBuilderRejectsAnyWhitelistViolation() {
         assertRejected { CtlCommandBuilder.commit("../escape") }
         assertRejected { CtlCommandBuilder.commit("a; rm -rf /") }

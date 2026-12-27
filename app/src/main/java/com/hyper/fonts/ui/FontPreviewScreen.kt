@@ -65,6 +65,7 @@ fun FontPreviewScreen(
     onPublishScheme: (ParsedFontFile, File, Int, WeightMappingConfig, DeviceModuleSnapshot) -> Unit,
     onRecordBaseline: () -> Unit,
     onCancelPending: () -> Unit,
+    onRebootDevice: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -415,6 +416,7 @@ fun FontPreviewScreen(
                 onPublish = onPublishScheme,
                 onRecordBaseline = onRecordBaseline,
                 onCancelPending = onCancelPending,
+                onRebootDevice = onRebootDevice,
             )
         }
 

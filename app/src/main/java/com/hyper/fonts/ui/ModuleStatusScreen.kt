@@ -53,6 +53,7 @@ fun ModuleStatusScreen(
     onRefreshStatus: () -> Unit,
     onRecordBaseline: () -> Unit,
     onCancelPending: () -> Unit,
+    onRebootDevice: () -> Unit,
     onVerifyAfterReboot: () -> Unit,
     onRollbackToEmpty: () -> Unit,
     onRollbackToLastVerified: () -> Unit,
@@ -61,6 +62,7 @@ fun ModuleStatusScreen(
 ) {
     val colors = MiuixTheme.colorScheme
     var confirmingRollback by remember { mutableStateOf<RollbackConfirmation?>(null) }
+    var confirmingReboot by remember { mutableStateOf(false) }
     val status = snapshot?.status
     val operationsEnabled = snapshot?.rootGranted == true && snapshot.ctlExecutable && !actionBusy
     LazyColumn(
@@ -276,6 +278,27 @@ fun ModuleStatusScreen(
                 ) {
                     Text("撤销待生效方案")
                 }
+                if (operationsEnabled && status?.hasPending == true) {
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { confirmingReboot = !confirmingReboot },
+                        enabled = operationsEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                    ) {
+                        Text("立即重启使方案生效")
+                    }
+                    if (confirmingReboot) {
+                        RebootConfirmBar(
+                            enabled = operationsEnabled,
+                            onCancel = { confirmingReboot = false },
+                            onConfirm = {
+                                confirmingReboot = false
+                                onRebootDevice()
+                            },
+                        )
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = onVerifyAfterReboot,
@@ -377,7 +400,7 @@ fun ModuleStatusScreen(
             Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
                 Text(
                     text = "所有变更均经受限白名单 CLI 暂存校验后写入待生效态，重启前可撤销；" +
-                        "发布或恢复成功后需重启手机生效，应用绝不自动重启。",
+                        "保存方案或回退绝不自动重启，仅在用户显式点击并二次确认「立即重启」后才发起重启。",
                     fontSize = 13.sp,
                     color = colors.onSurface,
                 )
@@ -396,6 +419,33 @@ fun ModuleStatusScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun RebootConfirmBar(
+    enabled: Boolean,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    Spacer(Modifier.height(8.dp))
+    HorizontalDivider()
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = "确认立即重启手机以使待生效方案生效？请确保其他应用数据已保存。",
+        fontSize = 13.sp,
+        color = colors.error,
+    )
+    Spacer(Modifier.height(6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(text = "稍后重启", onClick = onCancel)
+        TextButton(
+            text = "确认重启",
+            enabled = enabled,
+            onClick = onConfirm,
+            colors = ButtonDefaults.textButtonColorsPrimary(),
+        )
     }
 }
 

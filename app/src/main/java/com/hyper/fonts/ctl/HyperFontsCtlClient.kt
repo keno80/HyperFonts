@@ -27,6 +27,9 @@ interface HyperFontsCtlGateway {
     suspend fun cancel(): CtlActionResult
     suspend fun rollbackToEmpty(): CtlActionResult
     suspend fun rollbackToLastVerified(): CtlActionResult
+    /** Explicit user-confirmed manual reboot; never invoked automatically by publish/rollback/commit. */
+    suspend fun rebootDevice(): CtlActionResult =
+        CtlActionResult(false, -1, "", "网关不支持手动重启")
 }
 
 /**
@@ -42,8 +45,9 @@ private fun acquireRootShell(): Shell {
 }
 
 /**
- * libsu-backed implementation. All mutating calls go through [CtlCommandBuilder] and
- * never write system partitions, theme directories, or reboot the device directly.
+ * libsu-backed implementation. All CLI mutating calls go through [CtlCommandBuilder] and
+ * never write system partitions or theme directories; the device is rebooted only by the
+ * explicit, confirmed [rebootDevice] call.
  */
 class LibsuHyperFontsCtlClient(
     private val ctlPath: String = HyperFontsCtlContract.DEFAULT_CTL_PATH,
@@ -191,6 +195,15 @@ class LibsuHyperFontsCtlClient(
 
     override suspend fun rollbackToLastVerified(): CtlActionResult =
         execute(CtlCommandBuilder.rollbackToLastVerified())
+
+    override suspend fun rebootDevice(): CtlActionResult = withContext(Dispatchers.IO) {
+        val shell = shellProvider()
+        if (!shell.isRoot) {
+            return@withContext CtlActionResult(false, -1, "", "未获得 Root 权限")
+        }
+        val result = runCommand(shell, HyperFontsCtlContract.REBOOT_COMMAND)
+        CtlActionResult(result.success, result.exitCode, result.stdout, result.stderr)
+    }
 
     private suspend fun execute(subCommand: String): CtlActionResult = withContext(Dispatchers.IO) {
         val shell = shellProvider()

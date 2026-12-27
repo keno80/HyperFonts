@@ -354,9 +354,11 @@ fun SchemePublishSection(
     onPublish: (ParsedFontFile, File, Int, WeightMappingConfig, DeviceModuleSnapshot) -> Unit,
     onRecordBaseline: () -> Unit,
     onCancelPending: () -> Unit,
+    onRebootDevice: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
+    var confirmingReboot by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxWidth()) {
         SmallTitle(text = "发布字体方案（暂存校验 · 重启生效）", modifier = Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(8.dp))
@@ -485,8 +487,30 @@ fun SchemePublishSection(
                     TextButton(
                         text = "撤销待生效方案",
                         enabled = !actionBusy,
-                        onClick = onCancelPending,
+                        onClick = {
+                            confirmingReboot = false
+                            onCancelPending()
+                        },
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { confirmingReboot = !confirmingReboot },
+                        enabled = !actionBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                    ) {
+                        Text("立即重启使方案生效")
+                    }
+                    if (confirmingReboot && !actionBusy) {
+                        RebootConfirmBar(
+                            enabled = !actionBusy,
+                            onCancel = { confirmingReboot = false },
+                            onConfirm = {
+                                confirmingReboot = false
+                                onRebootDevice()
+                            },
+                        )
+                    }
                 }
             }
 

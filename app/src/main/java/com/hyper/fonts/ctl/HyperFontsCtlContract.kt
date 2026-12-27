@@ -11,6 +11,8 @@ object HyperFontsCtlContract {
     const val TARGET_MISANS_VF = "system/product/fonts/MiSansVF.ttf"
     const val TARGET_HYPER_FONTS_XML = "system/system_ext/etc/hyper_fonts.xml"
     const val TARGET_HYPER_FONT_FALLBACK_XML = "system/system_ext/etc/hyper_font_fallback.xml"
+    /** Fixed command for explicit user-confirmed manual reboot; never concatenate external arguments. */
+    const val REBOOT_COMMAND = "svc power reboot"
 
     private val ID_REGEX = Regex("^[A-Za-z0-9._-]+$")
     private val NAME_REGEX = Regex("^[A-Za-z0-9._-]+$")

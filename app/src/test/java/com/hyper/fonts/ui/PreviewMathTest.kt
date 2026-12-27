@@ -2,6 +2,7 @@ package com.hyper.fonts.ui
 
 import com.hyper.fonts.sfnt.VariableAxis
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -79,5 +80,42 @@ class PreviewMathTest {
         assertEquals("1.5 KB", PreviewMath.formatFileSize(1536L))
         assertEquals("1.0 MB", PreviewMath.formatFileSize(1024L * 1024L))
         assertEquals("5.5 MB", PreviewMath.formatFileSize(5L * 1024L * 1024L + 512L * 1024L))
+    }
+
+    @Test
+    fun resolveLibraryFontBadgeRejectsMissingInvalidAndMismatchedDigests() {
+        val sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val other = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        assertNull(resolveLibraryFontBadge(sha, null, "scheme-1"))
+        assertNull(resolveLibraryFontBadge(sha, "", "scheme-1"))
+        assertNull(resolveLibraryFontBadge(sha, sha.drop(1), null))
+        assertNull(resolveLibraryFontBadge(sha, sha + "0", "none"))
+        assertNull(resolveLibraryFontBadge(sha, "g" + sha.drop(1), null))
+        assertNull(resolveLibraryFontBadge(sha, other, "scheme-1"))
+        assertNull(resolveLibraryFontBadge(sha, sha, ""))
+    }
+
+    @Test
+    fun resolveLibraryFontBadgeDistinguishesActiveSchemeSystemFontAndNonRootMatch() {
+        val sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        assertEquals(
+            LibraryFontBadge.ACTIVE_SCHEME,
+            resolveLibraryFontBadge(sha.uppercase(), sha, "scheme-20261227T120000Z"),
+        )
+        assertEquals(
+            LibraryFontBadge.ACTIVE_SCHEME,
+            resolveLibraryFontBadge(sha, sha.uppercase(), "scheme-20261227T120000Z"),
+        )
+        assertEquals(
+            LibraryFontBadge.SYSTEM_CURRENT_FONT,
+            resolveLibraryFontBadge(sha.uppercase(), sha, "none"),
+        )
+        assertEquals(
+            LibraryFontBadge.CURRENT_DEVICE_FONT,
+            resolveLibraryFontBadge(sha.uppercase(), sha, null),
+        )
+        assertEquals("当前生效方案", LibraryFontBadge.ACTIVE_SCHEME.label())
+        assertEquals("系统当前字体", LibraryFontBadge.SYSTEM_CURRENT_FONT.label())
+        assertEquals("当前设备字体", LibraryFontBadge.CURRENT_DEVICE_FONT.label())
     }
 }

@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.hyper.fonts.ctl.DeviceModuleSnapshot
+import com.hyper.fonts.ctl.HyperFontsCtlContract
 import com.hyper.fonts.ctl.LibsuHyperFontsCtlClient
 import com.hyper.fonts.data.FontLibraryRepository
 import com.hyper.fonts.data.ImportFontResult
@@ -23,6 +24,7 @@ import com.hyper.fonts.data.ImportedFontRecord
 import com.hyper.fonts.scheme.FontSchemePublisher
 import com.hyper.fonts.scheme.RebootVerifyResult
 import com.hyper.fonts.scheme.WeightMappingConfig
+import com.hyper.fonts.scheme.readNonRootFontDigest
 import com.hyper.fonts.sfnt.ParsedFontFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -70,6 +72,7 @@ fun HyperFontsApp() {
     var statusSnapshot by remember { mutableStateOf<DeviceModuleSnapshot?>(null) }
     var statusLoading by remember { mutableStateOf(false) }
     var statusError by remember { mutableStateOf<String?>(null) }
+    var nonRootProductSha256 by remember { mutableStateOf<String?>(null) }
 
     var actionBusy by remember { mutableStateOf(false) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
@@ -200,8 +203,30 @@ fun HyperFontsApp() {
         }
     }
 
-    // Cold start only reads the private app font library; Root is never requested here.
+    fun onRebootDevice() {
+        runModuleAction {
+            val result = ctlClient.rebootDevice()
+            ModuleActionOutcome(
+                success = result.success,
+                message = if (result.success) {
+                    "已发起重启请求，设备即将重启以使方案生效"
+                } else {
+                    actionError("手动重启", result)
+                },
+            )
+        }
+    }
+
+    // Cold start only reads the private app font library and a non-Root font digest;
+    // Root is never requested here.
     LaunchedEffect(repository) { refreshFonts() }
+    LaunchedEffect(Unit) {
+        val digest = withContext(Dispatchers.IO) { readNonRootFontDigest("/product/fonts/MiSansVF.ttf") }
+        val sha256 = digest.sha256?.takeIf { HyperFontsCtlContract.isValidSha256(it) }
+        if (digest.readable && sha256 != null) {
+            nonRootProductSha256 = sha256
+        }
+    }
     // Module status is queried on demand when the user switches to the status tab.
     LaunchedEffect(selectedTab) {
         if (selectedTab == MainTab.MODULE_STATUS) refreshStatus()
@@ -235,6 +260,10 @@ fun HyperFontsApp() {
     BackHandler(enabled = previewRecord != null) {
         previewRecord = null
     }
+
+    val currentDeviceFontSha256 = statusSnapshot?.preflight?.productMisansVfSha256
+        ?.takeIf { HyperFontsCtlContract.isValidSha256(it) }
+        ?: nonRootProductSha256
 
     MiuixTheme(colors = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
         Scaffold(
@@ -300,6 +329,7 @@ fun HyperFontsApp() {
                     onPublishScheme = ::onPublishScheme,
                     onRecordBaseline = ::onRecordBaseline,
                     onCancelPending = ::onCancelPending,
+                    onRebootDevice = ::onRebootDevice,
                     modifier = Modifier.padding(innerPadding),
                 )
             } else {
@@ -326,6 +356,8 @@ fun HyperFontsApp() {
                                 }
                             }
                         },
+                        currentDeviceFontSha256 = currentDeviceFontSha256,
+                        activeReleaseId = statusSnapshot?.status?.activeReleaseId,
                         modifier = Modifier.padding(innerPadding),
                     )
                     MainTab.MODULE_STATUS -> ModuleStatusScreen(
@@ -339,6 +371,7 @@ fun HyperFontsApp() {
                         onRefreshStatus = ::refreshStatus,
                         onRecordBaseline = ::onRecordBaseline,
                         onCancelPending = ::onCancelPending,
+                        onRebootDevice = ::onRebootDevice,
                         onVerifyAfterReboot = ::onVerifyAfterReboot,
                         onRollbackToEmpty = ::onRollbackToEmpty,
                         onRollbackToLastVerified = ::onRollbackToLastVerified,

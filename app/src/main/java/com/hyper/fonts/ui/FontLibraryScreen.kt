@@ -1,6 +1,7 @@
 package com.hyper.fonts.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,6 +63,8 @@ fun FontLibraryScreen(
     onImportClick: () -> Unit,
     onFontClick: (ImportedFontRecord) -> Unit,
     onDeleteFont: (ImportedFontRecord) -> Unit,
+    currentDeviceFontSha256: String? = null,
+    activeReleaseId: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -188,7 +192,18 @@ fun FontLibraryScreen(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val badge = resolveLibraryFontBadge(
+                                fontSha256 = record.sha256,
+                                deviceProductSha256 = currentDeviceFontSha256,
+                                activeReleaseId = activeReleaseId,
+                            )
+                            if (badge != null) {
+                                HighlightChip(badge.label())
+                            }
                             MetaChip(record.containerType.name)
                             MetaChip(PreviewMath.formatFileSize(record.fileSizeBytes))
                             MetaChip(deployabilityLabel(record.deployabilityStatus))
@@ -218,6 +233,23 @@ fun FontLibraryScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HighlightChip(text: String) {
+    val colors = MiuixTheme.colorScheme
+    Surface(
+        color = colors.primaryContainer,
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = colors.onPrimaryContainer,
+        )
     }
 }
 
