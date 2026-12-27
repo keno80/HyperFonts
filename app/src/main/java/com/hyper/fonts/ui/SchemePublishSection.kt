@@ -27,12 +27,16 @@ import com.hyper.fonts.ctl.BaselineKind
 import com.hyper.fonts.ctl.ConfigFingerprintStatus
 import com.hyper.fonts.ctl.DeviceModuleSnapshot
 import com.hyper.fonts.ctl.toPreflightCheckInput
+import com.hyper.fonts.data.ImportedFontRecord
+import com.hyper.fonts.instancer.StaticInstanceNaming
+import com.hyper.fonts.instancer.StaticInstanceResult
 import com.hyper.fonts.scheme.DeploymentPlanValidator
 import com.hyper.fonts.scheme.HyperOsWeightSpec
 import com.hyper.fonts.scheme.StaticInstantiateCommandBuilder
 import com.hyper.fonts.scheme.WeightMappingConfig
 import com.hyper.fonts.scheme.WeightMappingEngine
 import com.hyper.fonts.scheme.WeightMappingMode
+import com.hyper.fonts.sfnt.FontContainerType
 import com.hyper.fonts.sfnt.ParsedFontFile
 import com.hyper.fonts.sfnt.VariableAxis
 import top.yukonga.miuix.kmp.basic.Button
@@ -48,7 +52,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import kotlin.math.roundToInt
 
-/** HyperOS 4 weight strategy: single-file override, offline static instantiation, or experimental XML mapping. */
+/** HyperOS 4 weight strategy: on-device static instantiation, single-file override, or experimental XML mapping. */
 @Composable
 fun WeightMappingSection(
     wghtAxis: VariableAxis?,
@@ -58,6 +62,16 @@ fun WeightMappingSection(
     originalDisplayName: String,
     currentPreviewWght: Float?,
     staticWeightClass: Int?,
+    faceAxes: List<VariableAxis>,
+    containerType: FontContainerType?,
+    faceIndex: Int,
+    faceCount: Int,
+    currentAxisValues: Map<String, Float>,
+    actionBusy: Boolean,
+    instantiating: Boolean,
+    instantiateResult: StaticInstanceResult?,
+    onInstantiateStatic: (Map<String, Float>) -> Unit,
+    onOpenGeneratedFont: (ImportedFontRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -65,7 +79,7 @@ fun WeightMappingSection(
         SmallTitle(text = "HyperOS 4 字重策略", modifier = Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(8.dp))
         Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-            if (wghtAxis == null) {
+            if (faceAxes.isEmpty()) {
                 Text(
                     text = "当前为静态字体（usWeightClass = ${staticWeightClass ?: "未知"}），" +
                         "不含 wght 可变轴。将采用单文件同名覆盖 /product/fonts/MiSansVF.ttf，" +
@@ -76,14 +90,30 @@ fun WeightMappingSection(
                 return@Card
             }
 
-            val effectiveWght = (currentPreviewWght ?: wghtAxis.defaultValue)
+            val effectiveWght = (currentPreviewWght ?: wghtAxis?.defaultValue ?: 400f)
                 .takeIf { it.isFinite() } ?: 400f
+            val resolvedPinned = StaticInstanceNaming.resolvePinnedCoordinates(
+                faceAxes,
+                currentAxisValues,
+            ).getOrNull()
+            val pinnedSummary = resolvedPinned?.let { StaticInstanceNaming.formatPinnedAxesSummary(it) }
+            val suggestedOutputName = resolvedPinned?.let {
+                StaticInstanceNaming.suggestDisplayName(
+                    originalDisplayName = originalDisplayName,
+                    axes = faceAxes,
+                    pinnedCoordinates = it,
+                    faceIndex = faceIndex,
+                    faceCount = faceCount,
+                    outputContainer = FontContainerType.TTF,
+                )
+            }
             val instantiateCommand = StaticInstantiateCommandBuilder.buildCommand(
                 originalDisplayName,
                 effectiveWght,
             )
             val context = LocalContext.current
             var copiedCommand by remember(instantiateCommand) { mutableStateOf(false) }
+            var showOfflineCmd by remember { mutableStateOf(false) }
 
             Text(
                 text = "路径 1 · 保留系统粗细滑块联动（推荐）",
@@ -93,8 +123,15 @@ fun WeightMappingSection(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "直接单文件覆盖 /product/fonts/MiSansVF.ttf（零 XML 覆盖），" +
-                    "部署重启后可在「系统设置 → 字体样式和大小」拖动粗细滑块实时调节字重。",
+                text = if (containerType == FontContainerType.TTF && wghtAxis != null) {
+                    "直接单文件覆盖 /product/fonts/MiSansVF.ttf（零 XML 覆盖），" +
+                        "部署重启后可在「系统设置 → 字体样式和大小」拖动粗细滑块实时调节字重。"
+                } else {
+                    val formatNote = "当前字体为 ${containerType?.name ?: "未知"} 格式" +
+                        if (wghtAxis == null) "且不含 wght 轴" else ""
+                    "$formatNote，无法直接同名覆盖保留滑块联动；" +
+                        "可通过下方路径 2 在设备端静态化为单字面静态字体后再部署。"
+                },
                 fontSize = 12.sp,
                 color = colors.onSurfaceVariantSummary,
             )
@@ -103,77 +140,200 @@ fun WeightMappingSection(
             Spacer(Modifier.height(10.dp))
 
             Text(
-                text = "路径 2 · 锁定目标字重（离线静态化）",
+                text = "路径 2 · 锁定目标字重（设备端静态化）",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 color = colors.onSurface,
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "拖动上方「可变轴试调」的 wght 滑块选定目标粗细（当前 ${formatStyleValue(effectiveWght)}），" +
-                    "可在开发机运行以下命令静态化（移除 fvar），再将生成的静态 TTF 导入本应用单文件覆盖：",
+                text = "当前锁定坐标：${pinnedSummary ?: "坐标无效，请检查上方可变轴设置"}",
+                fontSize = 12.sp,
+                color = colors.onSurface,
+            )
+            if (suggestedOutputName != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "预计输出名称：$suggestedOutputName（实际扩展名以产物格式为准）",
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariantSummary,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "使用应用内置 HarfBuzz 在私有目录离线静态化（移除 fvar 等可变表），" +
+                    "无需 Root，不修改源字体，自动校验并加入字体库。",
                 fontSize = 12.sp,
                 color = colors.onSurfaceVariantSummary,
             )
             Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            Button(
+                onClick = { resolvedPinned?.let(onInstantiateStatic) },
+                enabled = !instantiating && !actionBusy && resolvedPinned != null,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColorsPrimary(),
             ) {
-                Text(
-                    text = instantiateCommand,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = colors.onSurface,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            TextButton(
-                text = "复制静态化命令",
-                onClick = {
-                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                    clipboard?.setPrimaryClip(ClipData.newPlainText("HyperFonts instantiate", instantiateCommand))
-                    copiedCommand = true
-                },
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-            )
-            if (copiedCommand) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "已复制到剪贴板",
-                    fontSize = 12.sp,
-                    color = colors.primary,
-                )
+                Text(if (instantiating) "正在设备端静态化…" else "生成静态字体并加入字体库")
             }
 
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(10.dp))
-
-            var showExperimentalXml by remember(wghtAxis) {
-                mutableStateOf(mappingConfig.mode != WeightMappingMode.KEEP_SYSTEM_DEFAULT)
-            }
-            TextButton(
-                text = if (showExperimentalXml) "收起实验性 XML 映射" else "展开实验性 XML 映射",
-                onClick = { showExperimentalXml = !showExperimentalXml },
-            )
-            if (!showExperimentalXml && mappingConfig.mode != WeightMappingMode.KEEP_SYSTEM_DEFAULT) {
-                Spacer(Modifier.height(4.dp))
-                TextButton(
-                    text = "切回推荐单文件覆盖",
-                    onClick = { onMappingConfigChange(WeightMappingConfig()) },
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
-            }
-            if (showExperimentalXml) {
+            val result = instantiateResult
+            if (result != null) {
                 Spacer(Modifier.height(8.dp))
-                ExperimentalXmlMappingContent(
-                    wghtAxis = wghtAxis,
-                    mappingConfig = mappingConfig,
-                    onMappingConfigChange = onMappingConfigChange,
-                    onApplyPreviewWght = onApplyPreviewWght,
+                val accent = if (result.success) colors.primaryContainer else colors.errorContainer
+                val onAccent = if (result.success) colors.onPrimaryContainer else colors.onErrorContainer
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.defaultColors(accent, onAccent),
+                    insideMargin = PaddingValues(12.dp),
+                ) {
+                    if (!result.success) {
+                        Text(
+                            text = "设备端静态化失败：${result.errorMessage ?: "未知错误"}",
+                            fontSize = 13.sp,
+                            color = onAccent,
+                        )
+                    } else {
+                        Text(
+                            text = if (result.alreadyExisted) {
+                                "字体库中已存在相同静态字体（SHA-256 去重）"
+                            } else {
+                                "已生成静态字体并加入字体库"
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = onAccent,
+                        )
+                        val record = result.record
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "显示名：${record?.originalDisplayName ?: result.suggestedDisplayName ?: "未知"}",
+                            fontSize = 12.sp,
+                            color = onAccent,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "文件大小：" + PreviewMath.formatFileSize(
+                                record?.fileSizeBytes ?: result.parsedOutput?.fileSizeBytes ?: 0L,
+                            ),
+                            fontSize = 12.sp,
+                            color = onAccent,
+                        )
+                        result.parsedOutput?.faces?.firstOrNull()?.weightClass?.let { weightClass ->
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "静态 usWeightClass：$weightClass",
+                                fontSize = 12.sp,
+                                color = onAccent,
+                            )
+                        }
+                        val status = result.parsedOutput?.deployability?.status ?: record?.deployabilityStatus
+                        if (status != null) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "可部署性：${deployabilityLabel(status)}",
+                                fontSize = 12.sp,
+                                color = onAccent,
+                            )
+                        }
+                        result.warnings.forEach { warning ->
+                            Spacer(Modifier.height(2.dp))
+                            Text("• $warning", fontSize = 12.sp, color = onAccent)
+                        }
+                        if (record != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Button(
+                                onClick = { onOpenGeneratedFont(record) },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColorsPrimary(),
+                            ) {
+                                Text(
+                                    if (record.deployable) "打开该静态字体去部署" else "打开该静态字体预览",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (wghtAxis != null) {
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(10.dp))
+
+                TextButton(
+                    text = if (showOfflineCmd) "收起开发机离线静态化命令" else "高级：查看开发机离线静态化命令",
+                    onClick = { showOfflineCmd = !showOfflineCmd },
                 )
+                if (showOfflineCmd) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "也可在开发机运行以下命令静态化（移除 fvar），再将生成的静态 TTF 导入本应用单文件覆盖：",
+                        fontSize = 12.sp,
+                        color = colors.onSurfaceVariantSummary,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            text = instantiateCommand,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = colors.onSurface,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(
+                        text = "复制静态化命令",
+                        onClick = {
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(
+                                ClipData.newPlainText("HyperFonts instantiate", instantiateCommand),
+                            )
+                            copiedCommand = true
+                        },
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                    if (copiedCommand) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "已复制到剪贴板",
+                            fontSize = 12.sp,
+                            color = colors.primary,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(10.dp))
+
+                var showExperimentalXml by remember(wghtAxis) {
+                    mutableStateOf(mappingConfig.mode != WeightMappingMode.KEEP_SYSTEM_DEFAULT)
+                }
+                TextButton(
+                    text = if (showExperimentalXml) "收起实验性 XML 映射" else "展开实验性 XML 映射",
+                    onClick = { showExperimentalXml = !showExperimentalXml },
+                )
+                if (!showExperimentalXml && mappingConfig.mode != WeightMappingMode.KEEP_SYSTEM_DEFAULT) {
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        text = "切回推荐单文件覆盖",
+                        onClick = { onMappingConfigChange(WeightMappingConfig()) },
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                }
+                if (showExperimentalXml) {
+                    Spacer(Modifier.height(8.dp))
+                    ExperimentalXmlMappingContent(
+                        wghtAxis = wghtAxis,
+                        mappingConfig = mappingConfig,
+                        onMappingConfigChange = onMappingConfigChange,
+                        onApplyPreviewWght = onApplyPreviewWght,
+                    )
+                }
             }
         }
     }

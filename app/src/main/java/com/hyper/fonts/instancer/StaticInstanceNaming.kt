@@ -45,6 +45,12 @@ object StaticInstanceNaming {
         return Result.success(pinned)
     }
 
+    /** Formats pinned coordinates as an axis summary, e.g. `wght = 450 · opsz = 24`. */
+    fun formatPinnedAxesSummary(pinnedCoordinates: Map<String, Float>): String =
+        pinnedCoordinates.entries.joinToString(" · ") { (tag, value) ->
+            "$tag = ${WeightMappingEngine.formatStyleValue(value)}"
+        }
+
     fun suggestDisplayName(
         originalDisplayName: String?,
         axes: List<VariableAxis>,

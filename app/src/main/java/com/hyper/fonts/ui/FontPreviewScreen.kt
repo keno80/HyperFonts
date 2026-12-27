@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.hyper.fonts.ctl.DeviceModuleSnapshot
 import com.hyper.fonts.data.FontLibraryRepository
 import com.hyper.fonts.data.ImportedFontRecord
+import com.hyper.fonts.instancer.StaticInstanceResult
 import com.hyper.fonts.scheme.WeightMappingConfig
 import com.hyper.fonts.sfnt.BlockCoverage
 import com.hyper.fonts.sfnt.DeployabilityStatus
@@ -66,6 +67,10 @@ fun FontPreviewScreen(
     onRecordBaseline: () -> Unit,
     onCancelPending: () -> Unit,
     onRebootDevice: () -> Unit,
+    instantiating: Boolean,
+    instantiateResult: StaticInstanceResult?,
+    onInstantiateStatic: (ImportedFontRecord, Int, Map<String, Float>) -> Unit,
+    onOpenGeneratedFont: (ImportedFontRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -80,6 +85,11 @@ fun FontPreviewScreen(
         parsed = result.getOrNull()
         parseError = result.exceptionOrNull()?.message
         faceIndex = 0
+    }
+
+    LaunchedEffect(parsed) {
+        val faceCount = parsed?.faces?.size ?: 0
+        if (faceCount > 0 && faceIndex !in 0 until faceCount) faceIndex = 0
     }
 
     val face: FontFaceInfo? = parsed?.faces?.getOrNull(faceIndex)
@@ -398,6 +408,16 @@ fun FontPreviewScreen(
                 originalDisplayName = record.originalDisplayName,
                 currentPreviewWght = axisSnapshot["wght"] ?: wghtAxis?.defaultValue,
                 staticWeightClass = face?.weightClass,
+                faceAxes = face?.axes ?: emptyList(),
+                containerType = parsedFile?.containerType,
+                faceIndex = faceIndex,
+                faceCount = parsedFile?.faces?.size ?: 1,
+                currentAxisValues = axisSnapshot,
+                actionBusy = actionBusy,
+                instantiating = instantiating,
+                instantiateResult = instantiateResult,
+                onInstantiateStatic = { requested -> onInstantiateStatic(record, faceIndex, requested) },
+                onOpenGeneratedFont = onOpenGeneratedFont,
             )
         }
 

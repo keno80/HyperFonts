@@ -21,6 +21,9 @@ import com.hyper.fonts.ctl.LibsuHyperFontsCtlClient
 import com.hyper.fonts.data.FontLibraryRepository
 import com.hyper.fonts.data.ImportFontResult
 import com.hyper.fonts.data.ImportedFontRecord
+import com.hyper.fonts.instancer.OnDeviceFontInstancer
+import com.hyper.fonts.instancer.StaticInstanceRequest
+import com.hyper.fonts.instancer.StaticInstanceResult
 import com.hyper.fonts.scheme.FontSchemePublisher
 import com.hyper.fonts.scheme.RebootVerifyResult
 import com.hyper.fonts.scheme.WeightMappingConfig
@@ -61,10 +64,16 @@ fun HyperFontsApp() {
     val ctlClient = remember { LibsuHyperFontsCtlClient() }
     val publisher = remember(ctlClient) { FontSchemePublisher(ctlClient) }
     val stagingWorkDir = remember(appContext) { File(appContext.cacheDir, "scheme_staging") }
+    val instancerWorkDir = remember(appContext) { File(appContext.cacheDir, "instancer_tmp") }
+    val fontInstancer = remember(repository, instancerWorkDir) {
+        OnDeviceFontInstancer(store = repository.store, workDir = instancerWorkDir)
+    }
     val scope = rememberCoroutineScope()
 
     var selectedTab by remember { mutableStateOf(MainTab.LIBRARY) }
     var previewRecord by remember { mutableStateOf<ImportedFontRecord?>(null) }
+    var instantiating by remember { mutableStateOf(false) }
+    var instantiateResult by remember { mutableStateOf<StaticInstanceResult?>(null) }
 
     var fonts by remember { mutableStateOf(emptyList<ImportedFontRecord>()) }
     var importFeedback by remember { mutableStateOf<ImportFeedback?>(null) }
@@ -217,6 +226,48 @@ fun HyperFontsApp() {
         }
     }
 
+    // Purely on-device, private-directory work: never requests Root or reboots the device.
+    fun onInstantiateStatic(
+        record: ImportedFontRecord,
+        faceIndex: Int,
+        requestedAxes: Map<String, Float>,
+    ) {
+        if (instantiating || actionBusy) return
+        instantiating = true
+        instantiateResult = null
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        fontInstancer.instantiateAndImport(
+                            StaticInstanceRequest(
+                                sourceFile = repository.store.fontFileFor(record),
+                                originalDisplayName = record.originalDisplayName,
+                                faceIndex = faceIndex,
+                                requestedAxes = requestedAxes,
+                            ),
+                        )
+                    }.getOrElse { error ->
+                        StaticInstanceResult(
+                            success = false,
+                            errorMessage = "设备端静态化异常：${error.message ?: "未知错误"}",
+                        )
+                    }
+                }
+                refreshFonts()
+                instantiateResult = result
+            } finally {
+                instantiating = false
+            }
+        }
+    }
+
+    fun onOpenGeneratedFont(record: ImportedFontRecord) {
+        actionFeedback = null
+        instantiateResult = null
+        previewRecord = record
+    }
+
     // Cold start only reads the private app font library and a non-Root font digest;
     // Root is never requested here.
     LaunchedEffect(repository) { refreshFonts() }
@@ -258,6 +309,8 @@ fun HyperFontsApp() {
     }
 
     BackHandler(enabled = previewRecord != null) {
+        actionFeedback = null
+        instantiateResult = null
         previewRecord = null
     }
 
@@ -273,7 +326,11 @@ fun HyperFontsApp() {
                     currentPreview != null -> TopAppBar(
                         title = displayNameOf(currentPreview),
                         navigationIcon = {
-                            IconButton(onClick = { previewRecord = null }) {
+                            IconButton(onClick = {
+                                actionFeedback = null
+                                instantiateResult = null
+                                previewRecord = null
+                            }) {
                                 Icon(MiuixIcons.Back, contentDescription = "返回字体库")
                             }
                         },
@@ -330,6 +387,10 @@ fun HyperFontsApp() {
                     onRecordBaseline = ::onRecordBaseline,
                     onCancelPending = ::onCancelPending,
                     onRebootDevice = ::onRebootDevice,
+                    instantiating = instantiating,
+                    instantiateResult = instantiateResult,
+                    onInstantiateStatic = ::onInstantiateStatic,
+                    onOpenGeneratedFont = ::onOpenGeneratedFont,
                     modifier = Modifier.padding(innerPadding),
                 )
             } else {
@@ -341,6 +402,7 @@ fun HyperFontsApp() {
                         onImportClick = { importLauncher.launch(arrayOf("*/*")) },
                         onFontClick = { record ->
                             actionFeedback = null
+                            instantiateResult = null
                             previewRecord = record
                         },
                         onDeleteFont = { record ->

@@ -156,6 +156,28 @@ class StaticInstanceNamingTest {
     }
 
     @Test
+    fun formatsPinnedAxesSummaryInCoordinateOrder() {
+        assertEquals("", StaticInstanceNaming.formatPinnedAxesSummary(emptyMap()))
+        assertEquals(
+            "wght = 450",
+            StaticInstanceNaming.formatPinnedAxesSummary(mapOf("wght" to 450f)),
+        )
+        val axes = listOf(
+            testAxis("wght", 100f, 400f, 700f),
+            testAxis("wdth", 50f, 100f, 150f),
+            testAxis("opsz", 8f, 14f, 36f),
+        )
+        val pinned = StaticInstanceNaming.resolvePinnedCoordinates(
+            axes,
+            mapOf("wght" to 450.5f, "opsz" to 24f),
+        ).getOrThrow()
+        assertEquals(
+            "wght = 450.5 · wdth = 100 · opsz = 24",
+            StaticInstanceNaming.formatPinnedAxesSummary(pinned),
+        )
+    }
+
+    @Test
     fun rejectsEmptyAxesOutOfRangeNaNAndUnknownTags() {
         val axes = listOf(testAxis("wght", 100f, 400f, 700f))
         assertTrue(StaticInstanceNaming.resolvePinnedCoordinates(emptyList(), emptyMap()).isFailure)
