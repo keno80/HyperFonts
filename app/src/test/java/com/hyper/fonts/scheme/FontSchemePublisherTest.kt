@@ -283,6 +283,42 @@ class FontSchemePublisherTest {
     }
 
     @Test
+    fun publishAllowsOverlayDisableUmountCompatChannelWithWarningAndBlocksOtherNonVfs() = runBlocking {
+        val (font, parsed) = writeFakeFont()
+        val compatGateway = FakeGateway()
+        val compatResult = FontSchemePublisher(compatGateway).publish(
+            parsedFont = parsed, fontFile = font, selectedFaceIndex = 0,
+            mappingConfig = WeightMappingConfig(mode = WeightMappingMode.KEEP_SYSTEM_DEFAULT),
+            snapshot = snapshot(vfsRuleStatus = VfsRuleStatus.overlayDisableUmount()),
+            workDir = workDir(), releaseId = "scheme-compat-1",
+        )
+        assertTrue("blockers=${compatResult.blockers}", compatResult.success)
+        assertTrue(compatResult.blockers.isEmpty())
+        assertTrue(compatResult.warnings.any {
+            it.contains("非 VFS 兼容通道") && it.contains("overlay + disable_umount = true")
+        })
+        assertEquals(listOf("stageBundle:scheme-compat-1", "commit:scheme-compat-1"), compatGateway.events)
+
+        for (rule in listOf(
+            VfsRuleStatus.RULE_MISSING,
+            VfsRuleStatus.CONFIG_MISSING,
+            VfsRuleStatus.UNKNOWN,
+            VfsRuleStatus.nonVfs("overlay"),
+        )) {
+            val blockedGateway = FakeGateway()
+            val blocked = FontSchemePublisher(blockedGateway).publish(
+                parsedFont = parsed, fontFile = font, selectedFaceIndex = 0,
+                mappingConfig = WeightMappingConfig(),
+                snapshot = snapshot(vfsRuleStatus = rule),
+                workDir = workDir(), releaseId = "scheme-blocked",
+            )
+            assertFalse("${rule.kind} 应被阻断", blocked.success)
+            assertTrue(blocked.blockers.any { it.contains("VFS") })
+            assertTrue("${rule.kind} 不应执行任何写命令", blockedGateway.events.isEmpty())
+        }
+    }
+
+    @Test
     fun publishRejectsTamperedOrMissingFontFile() = runBlocking {
         val (font, parsed) = writeFakeFont()
         font.writeBytes("tampered-content".toByteArray(Charsets.UTF_8))

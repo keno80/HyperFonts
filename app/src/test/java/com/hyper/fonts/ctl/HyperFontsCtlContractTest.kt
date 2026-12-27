@@ -4,6 +4,7 @@ import com.hyper.fonts.scheme.PreflightCheckInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -311,6 +312,11 @@ class HyperFontsCtlContractTest {
         )
         assertTrue(changed.toPreflightCheckInput().configFingerprintChanged)
         assertFalse(changed.toPreflightCheckInput().vfsRuleEnabled)
+        assertFalse(changed.toPreflightCheckInput().mountChannelCompatFallback)
+
+        val compat = healthy.copy(vfsRuleStatus = VfsRuleStatus.overlayDisableUmount())
+        assertTrue(compat.toPreflightCheckInput().vfsRuleEnabled)
+        assertTrue(compat.toPreflightCheckInput().mountChannelCompatFallback)
 
         val unknownFingerprint = healthy.copy(
             preflight = basePreflight.copy(configFingerprintStatus = ConfigFingerprintStatus.UNKNOWN),
@@ -434,8 +440,176 @@ class HyperFontsCtlContractTest {
         assertEquals(VfsRuleKind.CONFIG_MISSING, VfsRuleStatus.CONFIG_MISSING.kind)
         assertEquals(VfsRuleKind.UNKNOWN, VfsRuleStatus.UNKNOWN.kind)
         assertNotNull(HyperFontsCtlContract.DEFAULT_CTL_PATH)
+        assertEquals("/data/adb/modules/hyperfonts/module.prop", HyperFontsCtlContract.DEFAULT_MODULE_PROP_PATH)
         assertEquals("/data/adb/hybrid-mount/config.toml", HyperFontsCtlContract.DEFAULT_CONFIG_PATH)
         assertEquals("/data/adb/hybrid_mount/config.toml", HyperFontsCtlContract.LEGACY_CONFIG_PATH)
+
+        assertTrue(VfsRuleStatus.VFS_ENABLED.isMountChannelReady)
+        assertFalse(VfsRuleStatus.VFS_ENABLED.isCompatibilityFallback)
+        assertFalse(VfsRuleStatus.VFS_ENABLED.disableUmount)
+        assertFalse(VfsRuleStatus(VfsRuleKind.VFS_ENABLED, "vfs", disableUmount = true).isCompatibilityFallback)
+        assertTrue(VfsRuleStatus(VfsRuleKind.VFS_ENABLED, "vfs", disableUmount = true).isMountChannelReady)
+
+        val compat = VfsRuleStatus.overlayDisableUmount()
+        assertEquals(VfsRuleKind.OVERLAY_DISABLE_UMOUNT, compat.kind)
+        assertEquals("overlay", compat.mode)
+        assertTrue(compat.disableUmount)
+        assertTrue(compat.isMountChannelReady)
+        assertTrue(compat.isCompatibilityFallback)
+        assertEquals("custom", VfsRuleStatus.overlayDisableUmount("custom").mode)
+
+        for (blocked in listOf(
+            VfsRuleStatus.nonVfs("overlay"), VfsRuleStatus.RULE_MISSING,
+            VfsRuleStatus.CONFIG_MISSING, VfsRuleStatus.UNKNOWN,
+        )) {
+            assertFalse("${blocked.kind} 不应视为就绪通道", blocked.isMountChannelReady)
+            assertFalse("${blocked.kind} 不是兼容通道", blocked.isCompatibilityFallback)
+            assertFalse(blocked.disableUmount)
+        }
+    }
+
+    @Test
+    fun parsesOverlayDisableUmountCompatibilityFallbackWithFailClosedPriority() {
+        val vfsWithDisableUmount = HybridMountRuleParser.parse(
+            """
+            # disable_umount = true
+            disable_umount = true # globally disables umount hiding
+            default_mode = "overlay"
+            [rules.other]
+            default_mode = "ext4"
+            [rules.hyperfonts]
+            default_mode = "vfs" # explicit VFS wins
+            """.trimIndent(),
+        )
+        assertEquals(VfsRuleKind.VFS_ENABLED, vfsWithDisableUmount.kind)
+        assertEquals("vfs", vfsWithDisableUmount.mode)
+        assertTrue(vfsWithDisableUmount.disableUmount)
+        assertTrue(vfsWithDisableUmount.isMountChannelReady)
+        assertFalse(vfsWithDisableUmount.isCompatibilityFallback)
+
+        val explicitCompat = HybridMountRuleParser.parse(
+            """
+            disable_umount = true
+            [rules.hyperfonts]
+            default_mode = "overlay"
+            """.trimIndent(),
+        )
+        assertEquals(VfsRuleKind.OVERLAY_DISABLE_UMOUNT, explicitCompat.kind)
+        assertEquals("overlay", explicitCompat.mode)
+        assertTrue(explicitCompat.disableUmount)
+        assertTrue(explicitCompat.isMountChannelReady)
+        assertTrue(explicitCompat.isCompatibilityFallback)
+
+        val overlayWithoutDisableUmount = HybridMountRuleParser.parse(
+            """
+            disable_umount = false # not enough for fallback
+            [rules.hyperfonts]
+            default_mode = 'overlay'
+            """.trimIndent(),
+        )
+        assertEquals(VfsRuleKind.NON_VFS, overlayWithoutDisableUmount.kind)
+        assertEquals("overlay", overlayWithoutDisableUmount.mode)
+        assertFalse(overlayWithoutDisableUmount.disableUmount)
+        assertFalse(overlayWithoutDisableUmount.isMountChannelReady)
+
+        val otherModeWithDisableUmount = HybridMountRuleParser.parse(
+            """
+            disable_umount = true
+            [rules.hyperfonts]
+            default_mode = "ext4"
+            """.trimIndent(),
+        )
+        assertEquals(VfsRuleKind.NON_VFS, otherModeWithDisableUmount.kind)
+        assertEquals("ext4", otherModeWithDisableUmount.mode)
+        assertTrue(otherModeWithDisableUmount.disableUmount)
+        assertFalse(otherModeWithDisableUmount.isMountChannelReady)
+
+        val topLevelDefaultModeCompat = HybridMountRuleParser.parse(
+            """
+            disable_umount = true
+            default_mode = "overlay" # legacy top-level mode
+            [rules.other_module]
+            default_mode = "vfs"
+            """.trimIndent(),
+        )
+        assertEquals(VfsRuleKind.OVERLAY_DISABLE_UMOUNT, topLevelDefaultModeCompat.kind)
+        assertTrue(topLevelDefaultModeCompat.isCompatibilityFallback)
+
+        val topLevelMountModeCompat = HybridMountRuleParser.parse(
+            "disable_umount = true\nmount_mode = 'overlay'\n[rules.other]\ndefault_mode = \"vfs\"",
+        )
+        assertEquals(VfsRuleKind.OVERLAY_DISABLE_UMOUNT, topLevelMountModeCompat.kind)
+        assertEquals("overlay", topLevelMountModeCompat.mode)
+
+        // Section-local disable_umount or non-boolean values must never authorize the fallback.
+        val sectionLocalFlag = HybridMountRuleParser.parse(
+            """
+            default_mode = "overlay"
+            disable_umount = "true"
+            [rules.hyperfonts]
+            disable_umount = true
+            default_mode = "overlay"
+            """.trimIndent(),
+        )
+        assertEquals(VfsRuleKind.NON_VFS, sectionLocalFlag.kind)
+        assertFalse(sectionLocalFlag.disableUmount)
+        assertFalse(sectionLocalFlag.isMountChannelReady)
+
+        val topLevelOnlyUnknownMode = HybridMountRuleParser.parse(
+            "disable_umount = true\ndefault_mode = \"ext4\"\n[rules.other]\ndefault_mode = \"vfs\"",
+        )
+        assertEquals(VfsRuleKind.RULE_MISSING, topLevelOnlyUnknownMode.kind)
+        assertFalse(topLevelOnlyUnknownMode.isMountChannelReady)
+
+        val sectionWithoutMode = HybridMountRuleParser.parse(
+            "disable_umount = true\nmount_mode = \"overlay\"\n[rules.hyperfonts]\nenable = true",
+        )
+        assertEquals(VfsRuleKind.UNKNOWN, sectionWithoutMode.kind)
+    }
+
+    @Test
+    fun parsesModulePropVersionMetadata() {
+        val prop = """
+            # HyperFonts module
+            id=hyperfonts
+            name=HyperFonts
+            version=v0.1.0
+            versionCode=4
+            author=keno80
+
+            description=Systemless font manager
+        """.trimIndent()
+        assertEquals(ModuleVersionInfo("v0.1.0", 4), ModulePropParser.parse(prop))
+        assertEquals(ModuleVersionInfo("v0.2.0", null), ModulePropParser.parse("version=v0.2.0 # comment\nversionCode=abc"))
+        assertEquals(ModuleVersionInfo(null, 5), ModulePropParser.parse("versionCode = 5\n# version=ignored"))
+        assertNull(ModulePropParser.parse(null))
+        assertNull(ModulePropParser.parse("  \n# id=hyperfonts\n"))
+        assertNull(ModulePropParser.parse("id=hyperfonts\nversionCode=not-a-number"))
+    }
+
+    @Test
+    fun parsesHyperOsSystemFontSettingsWithoutGuessing() {
+        assertEquals(
+            SystemFontSettings(50, 1),
+            SystemFontSettingsParser.parse("50", "40", "1"),
+        )
+        assertEquals(
+            SystemFontSettings(40, 2),
+            SystemFontSettingsParser.parse("null", "40", "2"),
+        )
+        assertEquals(
+            SystemFontSettings(60, null),
+            SystemFontSettingsParser.parse("  ", "60", "null"),
+        )
+        assertEquals(
+            SystemFontSettings(35, null),
+            SystemFontSettingsParser.parse("invalid", "35", "unknown"),
+        )
+        assertEquals(
+            SystemFontSettings(null, null),
+            SystemFontSettingsParser.parse(null, null, null),
+        )
+        assertNull(SystemFontSettingsParser.parse("null", "bad", "").weightScale)
     }
 
     private fun assertRejected(block: () -> String) {

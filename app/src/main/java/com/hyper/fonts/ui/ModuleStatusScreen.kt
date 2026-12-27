@@ -25,7 +25,9 @@ import com.hyper.fonts.ctl.BaselineKind
 import com.hyper.fonts.ctl.ConfigFingerprintStatus
 import com.hyper.fonts.ctl.CtlActionState
 import com.hyper.fonts.ctl.DeviceModuleSnapshot
+import com.hyper.fonts.ctl.ModuleVersionInfo
 import com.hyper.fonts.ctl.VfsRuleKind
+import com.hyper.fonts.ctl.VfsRuleStatus
 import com.hyper.fonts.scheme.RebootVerifyResult
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -79,6 +81,7 @@ fun ModuleStatusScreen(
                     )
                 } else {
                     StatusRow("Root 权限", if (snapshot.rootGranted) "已获得" else "未获得")
+                    StatusRow("模块版本", moduleVersionText(snapshot.moduleVersion))
                     StatusRow(
                         "hyperfonts-ctl",
                         when {
@@ -88,7 +91,20 @@ fun ModuleStatusScreen(
                             else -> "未找到"
                         },
                     )
-                    StatusRow("Hybrid Mount VFS 规则", vfsRuleText(snapshot.vfsRuleStatus.kind, snapshot.vfsRuleStatus.mode))
+                    val vfsRuleValueColor = when (snapshot.vfsRuleStatus.kind) {
+                        VfsRuleKind.VFS_ENABLED -> colors.primary
+                        VfsRuleKind.OVERLAY_DISABLE_UMOUNT -> colors.onSurface
+                        VfsRuleKind.NON_VFS -> colors.error
+                        VfsRuleKind.RULE_MISSING, VfsRuleKind.CONFIG_MISSING, VfsRuleKind.UNKNOWN ->
+                            colors.onSurfaceVariantSummary
+                    }
+                    StatusRow(
+                        "Hybrid Mount VFS 规则",
+                        vfsRuleText(snapshot.vfsRuleStatus),
+                        valueColor = vfsRuleValueColor,
+                    )
+                    StatusRow("系统粗细滑块", systemWeightScaleText(snapshot.systemFontSettings?.weightScale))
+                    StatusRow("系统默认字体标志", isDefaultFontText(snapshot.systemFontSettings?.isDefaultFont))
                     val status = snapshot.status
                     StatusRow("模块禁用态", if (status == null) "未知" else if (status.moduleDisabled) "是（module_disabled=1）" else "否（module_disabled=0）")
                     StatusRow("载荷树存在性", if (status == null) "未知" else if (status.payloadPresent) "存在（payload_present=1）" else "不存在（payload_present=0）")
@@ -433,12 +449,39 @@ private fun StatusRow(label: String, value: String, valueColor: Color? = null) {
     }
 }
 
-private fun vfsRuleText(kind: VfsRuleKind, mode: String?): String = when (kind) {
+private fun vfsRuleText(status: VfsRuleStatus): String = when (status.kind) {
     VfsRuleKind.VFS_ENABLED -> "[rules.hyperfonts] default_mode = \"vfs\" 已启用"
-    VfsRuleKind.NON_VFS -> "非 VFS 模式（default_mode = \"$mode\"），存在 kernel_umount 风险"
+    VfsRuleKind.OVERLAY_DISABLE_UMOUNT ->
+        "兼容通道：overlay + disable_umount = true（会全局关闭 umount 隐藏，推荐改用 VFS）"
+    VfsRuleKind.NON_VFS -> "非 VFS 模式（default_mode = \"${status.mode}\"），存在 kernel_umount 风险"
     VfsRuleKind.RULE_MISSING -> "未配置 [rules.hyperfonts] 规则"
     VfsRuleKind.CONFIG_MISSING -> "未检测到 Hybrid Mount 配置文件"
     VfsRuleKind.UNKNOWN -> "未知（未能确定规则状态）"
+}
+
+private fun moduleVersionText(info: ModuleVersionInfo?): String {
+    val version = info?.version?.trim()?.takeIf { it.isNotEmpty() }
+    val code = info?.versionCode
+    val displayVersion = version?.let { if (it.startsWith("v", ignoreCase = true)) it else "v$it" }
+    return when {
+        displayVersion != null && code != null -> "$displayVersion (versionCode=$code)"
+        displayVersion != null -> displayVersion
+        code != null -> "未知（versionCode=$code）"
+        else -> "未知"
+    }
+}
+
+private fun systemWeightScaleText(weightScale: Int?): String = when (weightScale) {
+    null -> "未知"
+    50 -> "50（默认）"
+    else -> "$weightScale"
+}
+
+private fun isDefaultFontText(value: Int?): String = when (value) {
+    null -> "未知"
+    1 -> "1（系统默认）"
+    2 -> "2（主题字体覆盖）"
+    else -> "$value"
 }
 
 private fun baselineText(kind: BaselineKind): String = when (kind) {

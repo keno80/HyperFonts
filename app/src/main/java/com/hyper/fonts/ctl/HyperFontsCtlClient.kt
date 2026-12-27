@@ -99,6 +99,24 @@ class LibsuHyperFontsCtlClient(
         }
         val vfsRuleStatus = if (configText == null) VfsRuleStatus.CONFIG_MISSING else HybridMountRuleParser.parse(configText)
 
+        val quotedModuleProp = CtlCommandBuilder.quote(HyperFontsCtlContract.DEFAULT_MODULE_PROP_PATH)
+        val modulePropResult = runCommand(shell, "if [ -f $quotedModuleProp ]; then cat $quotedModuleProp; fi")
+        val moduleVersion = if (modulePropResult.success) {
+            ModulePropParser.parse(modulePropResult.stdout)
+        } else {
+            null
+        }
+
+        val systemWeightScale = runCommand(shell, "settings get system key_miui_font_weight_scale")
+            .takeIf { it.success }?.stdout?.trim()
+        val globalWeightScale = runCommand(shell, "settings get global key_miui_font_weight_scale")
+            .takeIf { it.success }?.stdout?.trim()
+        val globalIsDefaultFont = runCommand(shell, "settings get global is_default_font")
+            .takeIf { it.success }?.stdout?.trim()
+        val systemFontSettings = SystemFontSettingsParser.parse(
+            systemWeightScale, globalWeightScale, globalIsDefaultFont,
+        )
+
         val error = when {
             !ctlAvailable -> "未找到 hyperfonts-ctl: $ctlPath"
             !ctlExecutable -> "hyperfonts-ctl 不可执行: $ctlPath"
@@ -113,6 +131,8 @@ class LibsuHyperFontsCtlClient(
             vfsRuleStatus = vfsRuleStatus,
             error = error,
             preflight = parsedPreflight,
+            moduleVersion = moduleVersion,
+            systemFontSettings = systemFontSettings,
         )
     }
 

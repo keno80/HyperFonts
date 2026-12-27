@@ -12,6 +12,7 @@ data class PreflightCheckInput(
     val configFingerprintChanged: Boolean,
     val baselineXmlReady: Boolean,
     val preflightAvailable: Boolean = true,
+    val mountChannelCompatFallback: Boolean = false,
 )
 
 data class PlanValidationResult(
@@ -65,7 +66,15 @@ object DeploymentPlanValidator {
             if (preflight.themeOverrideActive) {
                 blockers.add("主题管理器字体覆盖处于激活态，须先关闭主题字体以避免覆盖优先级冲突")
             }
-            if (!preflight.vfsRuleEnabled) blockers.add("未启用 Hybrid Mount VFS 规则，无法保证挂载路径生效")
+            if (!preflight.vfsRuleEnabled) {
+                blockers.add("未启用 Hybrid Mount VFS 规则，且未配置兼容的 overlay + disable_umount = true 通道，无法保证挂载路径生效")
+            }
+            if (preflight.vfsRuleEnabled && preflight.mountChannelCompatFallback) {
+                warnings.add(
+                    "当前使用非 VFS 兼容通道（overlay + disable_umount = true），会全局关闭元模块 umount 隐藏并降低其他模块的 Root 隐蔽性；" +
+                        "推荐改用 [rules.hyperfonts] default_mode = \"vfs\"。",
+                )
+            }
             if (preflight.configFingerprintChanged) {
                 blockers.add("系统字体配置指纹已变化，须先复扫基线配置后再部署")
             }

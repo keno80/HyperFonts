@@ -53,9 +53,11 @@ class WeightMappingAndXmlGeneratorTest {
         configFingerprintChanged: Boolean = false,
         baselineXmlReady: Boolean = true,
         preflightAvailable: Boolean = true,
+        mountChannelCompatFallback: Boolean = false,
     ) = PreflightCheckInput(
         rootGranted, ctlExecutable, moduleDisabled, themeOverrideActive,
         vfsRuleEnabled, configFingerprintChanged, baselineXmlReady, preflightAvailable,
+        mountChannelCompatFallback,
     )
 
     // ---------- WeightMappingEngine ----------
@@ -522,6 +524,35 @@ class WeightMappingAndXmlGeneratorTest {
         )
         assertTrue(readySnapshot.blockers.toString(), readySnapshot.canDeploy)
         assertTrue(readySnapshot.needsXmlOverlay)
+    }
+
+    @Test
+    fun allowsOverlayDisableUmountCompatibilityFallbackWithRiskWarning() {
+        val compat = preflight(vfsRuleEnabled = true, mountChannelCompatFallback = true)
+        val result = DeploymentPlanValidator.validate(parsedFont(), 0, WeightMappingConfig(), compat)
+        assertTrue(result.blockers.toString(), result.canDeploy)
+        assertTrue(result.blockers.isEmpty())
+        assertTrue(result.warnings.any {
+            it.contains("非 VFS 兼容通道") &&
+                it.contains("overlay + disable_umount = true") &&
+                it.contains("全局关闭元模块 umount 隐藏") &&
+                it.contains("[rules.hyperfonts] default_mode = \"vfs\"")
+        })
+
+        // Fail-closed: compat flag alone can never enable deployment when the channel is not ready.
+        val blocked = DeploymentPlanValidator.validate(
+            parsedFont(), 0, WeightMappingConfig(),
+            preflight(vfsRuleEnabled = false, mountChannelCompatFallback = true),
+        )
+        assertFalse(blocked.canDeploy)
+        assertTrue(blocked.blockers.any { it.contains("VFS") && it.contains("overlay + disable_umount = true") })
+        assertFalse(blocked.warnings.any { it.contains("非 VFS 兼容通道") })
+
+        val normalVfs = DeploymentPlanValidator.validate(
+            parsedFont(), 0, WeightMappingConfig(), preflight(),
+        )
+        assertTrue(normalVfs.canDeploy)
+        assertFalse(normalVfs.warnings.any { it.contains("非 VFS 兼容通道") })
     }
 
     @Test

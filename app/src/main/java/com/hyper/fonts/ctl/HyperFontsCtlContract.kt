@@ -3,6 +3,7 @@ package com.hyper.fonts.ctl
 /** Whitelist contract mirroring `module/template/bin/hyperfonts-ctl`. Pure Kotlin, no Android dependencies. */
 object HyperFontsCtlContract {
     const val DEFAULT_CTL_PATH = "/data/adb/modules/hyperfonts/bin/hyperfonts-ctl"
+    const val DEFAULT_MODULE_PROP_PATH = "/data/adb/modules/hyperfonts/module.prop"
     const val DEFAULT_CONFIG_PATH = "/data/adb/hybrid-mount/config.toml"
     const val LEGACY_CONFIG_PATH = "/data/adb/hybrid_mount/config.toml"
     const val BASELINE_XML_HYPER_FONTS = "/data/adb/hyperfonts/baseline_xml/hyper_fonts.xml"
