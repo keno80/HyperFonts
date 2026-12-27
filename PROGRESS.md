@@ -13,6 +13,7 @@
 | M4 | 稳定性验收：异常处理、配置指纹变化复扫、完整真机验证与发布准备 | 已完成 |
 | v0.2.0 | 客户端迭代：兼容通道识别、字重策略 UI 对齐 M4 实证、生效高亮与手动重启入口 | 已完成 |
 | v0.3.0 | 客户端迭代：设备端 HarfBuzz `hb-subset` 静态化引擎、强校验与去重导入闭环、预览页一键静态化与部署跳转 | 已完成（离线验收；待真机端到端静态化实测） |
+| UI 改版 + ZIP 导入增量（客户端源码仍为 v0.3.0） | Miuix `0.9.4` 规范界面重构、字体库体验优化、模块状态通俗化与 ZIP 多字体单选提取导入 | 已完成（离线验收；设备端静态化仍待真机端到端实测） |
 
 ## M0 已完成 · 仓库骨架与真机只读探测
 
@@ -98,6 +99,20 @@
   - 对 Release APK 解出的 `libhyperfonts_instancer.so` 用 NDK `llvm-readelf -l` 复核：4 个 `LOAD` 段 `Align` 均为 `0x4000`（16KB）；`--dyn-syms` 中 `Java_com_hyper_fonts_instancer_NativeFontInstancer_nativeInstantiate` 与 `..._nativeHarfBuzzVersion` 导出完好；R8 `mapping.txt` 中 `com.hyper.fonts.instancer.NativeFontInstancer` 未改名，Release DEX 中两个 `native` 方法名与签名完好。
 - **真机状态**：**待真机端到端静态化实测**（设备端生成、导入、覆盖与重启生效尚未在小米 17 Pro Max 上验证）。
 
+## UI 改版与 ZIP 多字体导入增量（客户端源码仍为 v0.3.0，已完成离线验收）
+
+客户端源码仍为 `v0.3.0`（`versionCode=3`），模块保持 `v0.1.0`（`versionCode=4`）未改动。本轮仅迭代客户端界面与 ZIP 导入能力，不变更发布契约、挂载策略与自动重启红线；`v0.3.0` 设备端 `hb-subset` 静态化仍待真机端到端实测。
+
+1. **Miuix `0.9.4` 规范界面重构**：统一 `12.dp` 卡片外边距 / `16.dp` 内边距 / `28.dp` 标题对齐线；主 Tab 使用 `MiuixScrollBehavior` 折叠大标题，二级页改用 `SmallTopAppBar`；原生居中悬浮底栏（`FloatingNavigationBar`）替代普通底部导航；`WindowBottomSheet` 内边距收紧至 `16.dp`；补充 `UiComponents.kt` 统一卡片、标签与重启二次确认弹窗样式。
+2. **字体库体验优化**：激活/正在使用字体稳定置顶；卡片标题、样字与元信息直接按该字体自身样式渲染；移除卡片右箭头与底部 FAB，将 `+` 导入与搜索并排置于顶栏；导入/删除仅在失败时提示，成功静默刷新。
+3. **模块状态与部署全面通俗化**：主视图使用通俗中文，并保持四类方案状态严格区分（初始基线 / 当前可见配置、当前生效、待生效、上一份已验证方案）；底层排障字段收入「技术诊断信息」底部抽屉。进入 App 后台静默一次性检查环境并缓存，后续应用字体直接复用缓存；详情页保存方案成功后自动收起抽屉并直接弹出重启二次确认弹窗，绝不自动重启。
+4. **ZIP 多字体压缩包安全读取与单选提取导入**：新增 `FontArchiveInspector` + `ZipFontPickerSheet`，含 SFNT 魔数校验、`__MACOSX` / `._*` 过滤、Zip-Slip 路径穿越防护与 150 MB Zip-Bomb 防护。
+
+- **全量离线验收**：共 170 项单测全部通过（`probe/` 28、`tools/` 8、`module/` 26、`:app:testDebugUnitTest` 108，无失败/错误/跳过）；`:app:assembleDebug` 与 `:app:assembleRelease`（含 R8 混淆、资源压缩与 `lintVitalRelease`）构建成功。
+  - Debug APK `46,000,727` B；Release APK `5,341,217` B；Release `lib/arm64-v8a/libhyperfonts_instancer.so` `2,514,216` B，仅 `arm64-v8a` ABI，除客户端自身静态化 `.so` 外仅有 Compose 依赖 `libandroidx.graphics.path.so`。
+  - 对 Release APK 解出的 `.so` 用 NDK `llvm-readelf -l` 复核：4 个 `LOAD` 段 `Align` 均为 `0x4000`（16KB）；`--dyn-syms` 中 `Java_com_hyper_fonts_instancer_NativeFontInstancer_nativeInstantiate` 与 `..._nativeHarfBuzzVersion` 导出完好；R8 `mapping.txt` 中 `com.hyper.fonts.instancer.NativeFontInstancer` 未改名。
+- **真机状态**：本轮 UI 与 ZIP 导入仅完成离线验收；`v0.3.0` 设备端 `hb-subset` 静态化仍待真机端到端实测。
+
 ## 已完成决策
 
 - 包名 / Application ID / Namespace：`com.hyper.fonts`。
@@ -115,6 +130,7 @@
 - v0.2.0 客户端交付：仅升级客户端至 `v0.2.0`（`versionCode=2`），模块仍为 `v0.1.0`（`versionCode=4`）；全量离线验收 139 项单测与 Debug/Release 构建全部通过，绝不自动重启。
 - v0.3.0 设备端静态化：固定 NDK r28c（`28.2.13676358`）、CMake `3.22.1` 与 SHA-256 校验的 HarfBuzz `15.2.0` `hb-subset`（仅 `arm64-v8a`、16KB 对齐），在普通应用私有目录离线静态化并强校验后去重导入，无需 Root；开发机 `tools/font_inspector.py instantiate` 保留为高级折叠项；模块仍为 `v0.1.0`（`versionCode=4`），绝不自动重启。
 - v0.3.0 验收边界：155 项全量离线单测与 Debug/Release 构建（含 `.so` 16KB 对齐与 JNI/R8 复核）全部通过；**待真机端到端静态化实测**，未宣称真机验收完成。
+- UI 改版与 ZIP 导入交互决策：启动后台静默一次性环境检查并缓存，后续应用字体直接复用缓存；详情保存方案成功后自动收起抽屉并弹出重启二次确认弹窗，绝不自动重启；ZIP 导入仅做安全单选提取，不自动部署。
 
 ## 待办清单
 
@@ -147,4 +163,5 @@
 - [x] M4 发布准备：同步 `module.prop` 版本号与 `README.md` 项目状态，并完成最终发布检查。
 - [x] v0.2.0 客户端迭代与全量离线验收：客户端升级 `v0.2.0`（`versionCode=2`），兼容通道/只读状态识别、字重策略 UI 对齐 M4 实证、字体库生效高亮与二次确认手动重启入口；139 项离线单测（`probe/` 28 + `tools/` 8 + `module/` 26 + `:app:testDebugUnitTest` 77）及 Debug/Release 构建全部通过。
 - [x] v0.3.0 客户端迭代与全量离线验收：客户端升级 `v0.3.0`（`versionCode=3`），设备端 HarfBuzz `hb-subset` 静态化引擎、强校验与去重导入闭环、预览页一键静态化与部署跳转 UI；155 项离线单测（`probe/` 28 + `tools/` 8 + `module/` 26 + `:app:testDebugUnitTest` 93）及 Debug/Release 构建（含 `.so` 16KB 对齐与 JNI/R8 复核）全部通过。
+- [x] UI 改版与 ZIP 多字体导入增量与全量离线验收：客户端源码仍为 v0.3.0、模块仍为 v0.1.0（`versionCode=4`），Miuix `0.9.4` 界面重构、字体库体验优化、模块状态通俗化与 ZIP 安全单选提取导入；170 项离线单测（`probe/` 28 + `tools/` 8 + `module/` 26 + `:app:testDebugUnitTest` 108）及 Debug/Release 构建（含 `.so` 16KB 对齐与 JNI/R8 复核）全部通过。
 - [ ] v0.3.0 真机端到端静态化实测：在小米 17 Pro Max 上验证设备端静态化生成、强校验导入、一键跳转部署与重启生效（当前未完成，不得提前宣称真机验收）。
