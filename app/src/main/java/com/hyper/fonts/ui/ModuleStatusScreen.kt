@@ -1,501 +1,425 @@
 package com.hyper.fonts.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hyper.fonts.ctl.BaselineKind
 import com.hyper.fonts.ctl.ConfigFingerprintStatus
 import com.hyper.fonts.ctl.CtlActionState
 import com.hyper.fonts.ctl.DeviceModuleSnapshot
+import com.hyper.fonts.ctl.HyperFontsCtlContract
 import com.hyper.fonts.ctl.ModuleVersionInfo
 import com.hyper.fonts.ctl.VfsRuleKind
 import com.hyper.fonts.ctl.VfsRuleStatus
 import com.hyper.fonts.scheme.RebootVerifyResult
-import top.yukonga.miuix.kmp.basic.Button
+import com.topjohnwu.superuser.Shell
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.window.WindowBottomSheet
 
 private enum class RollbackConfirmation { EMPTY, LAST_VERIFIED }
+
+private data class HealthState(
+    val title: String,
+    val description: String,
+    val tone: UiTone,
+)
 
 @Composable
 fun ModuleStatusScreen(
     snapshot: DeviceModuleSnapshot?,
     loading: Boolean,
     loadError: String?,
+    actionError: String?,
     actionBusy: Boolean,
-    actionFeedback: String?,
-    actionFeedbackIsError: Boolean,
     lastVerifyResult: RebootVerifyResult?,
     onRefreshStatus: () -> Unit,
     onRecordBaseline: () -> Unit,
     onCancelPending: () -> Unit,
-    onRebootDevice: () -> Unit,
+    onRequestReboot: () -> Unit,
     onVerifyAfterReboot: () -> Unit,
     onRollbackToEmpty: () -> Unit,
     onRollbackToLastVerified: () -> Unit,
-    onDismissActionFeedback: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
     var confirmingRollback by remember { mutableStateOf<RollbackConfirmation?>(null) }
-    var confirmingReboot by remember { mutableStateOf(false) }
-    val status = snapshot?.status
-    val operationsEnabled = snapshot?.rootGranted == true && snapshot.ctlExecutable && !actionBusy
+    var sheet by remember { mutableStateOf<String?>(null) }
+    val status = snapshot?.status?.takeIf { snapshot.rootGranted }
+    val preflight = snapshot?.preflight
+    val busy = loading || actionBusy
+    val enabled = snapshot?.rootGranted == true && snapshot.ctlExecutable && !busy
+    val last = status?.lastVerifiedReleaseId
+    val hasLast = !last.isNullOrBlank() && last != "none"
+    val health = healthStateOf(snapshot, loading)
+    val pending = status?.hasPending == true
+    val ready = snapshot?.readyForSwitch() == true
+
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item { SmallTitle(text = "运行环境与挂载通道（只读）", modifier = Modifier.padding(top = 4.dp)) }
         item {
-            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                if (loading) {
-                    Text("正在读取模块只读状态…", fontSize = 14.sp, color = colors.onSurfaceVariantSummary)
-                } else if (snapshot == null) {
-                    Text(
-                        text = loadError ?: "尚未读取模块状态，点击右上角「刷新」进行只读探测。",
-                        fontSize = 13.sp,
-                        color = colors.error,
-                    )
-                } else {
-                    StatusRow("Root 权限", if (snapshot.rootGranted) "已获得" else "未获得")
-                    StatusRow("模块版本", moduleVersionText(snapshot.moduleVersion))
-                    StatusRow(
-                        "hyperfonts-ctl",
-                        when {
-                            !snapshot.rootGranted -> "未知（未获得 Root 权限）"
-                            snapshot.ctlExecutable -> "可用且可执行"
-                            snapshot.ctlAvailable -> "存在但不可执行"
-                            else -> "未找到"
-                        },
-                    )
-                    val vfsRuleValueColor = when (snapshot.vfsRuleStatus.kind) {
-                        VfsRuleKind.VFS_ENABLED -> colors.primary
-                        VfsRuleKind.OVERLAY_DISABLE_UMOUNT -> colors.onSurface
-                        VfsRuleKind.NON_VFS -> colors.error
-                        VfsRuleKind.RULE_MISSING, VfsRuleKind.CONFIG_MISSING, VfsRuleKind.UNKNOWN ->
-                            colors.onSurfaceVariantSummary
-                    }
-                    StatusRow(
-                        "Hybrid Mount VFS 规则",
-                        vfsRuleText(snapshot.vfsRuleStatus),
-                        valueColor = vfsRuleValueColor,
-                    )
-                    StatusRow("系统粗细滑块", systemWeightScaleText(snapshot.systemFontSettings?.weightScale))
-                    StatusRow("系统默认字体标志", isDefaultFontText(snapshot.systemFontSettings?.isDefaultFont))
-                    val status = snapshot.status
-                    StatusRow("模块禁用态", if (status == null) "未知" else if (status.moduleDisabled) "是（module_disabled=1）" else "否（module_disabled=0）")
-                    StatusRow("载荷树存在性", if (status == null) "未知" else if (status.payloadPresent) "存在（payload_present=1）" else "不存在（payload_present=0）")
-                    if (snapshot.error != null) {
-                        Spacer(Modifier.height(8.dp))
-                        Text("探测提示：${snapshot.error}", fontSize = 12.sp, color = colors.error)
-                    }
-                }
-            }
-        }
-
-        item { SmallTitle(text = "四类方案状态（严格区分）") }
-        item {
-            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                val status = snapshot?.status
-                if (status == null) {
-                    Text("暂无可解析的 hyperfonts-ctl status 输出。", fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
-                } else {
-                    StatusRow("初始基线 / 当前可见配置", baselineText(status.baseline))
-                    StatusRow("当前生效方案", releaseText(status.activeReleaseId))
-                    StatusRow("待生效方案", actionText(status.pending))
-                    StatusRow("上一份已验证方案", releaseText(status.lastVerifiedReleaseId))
-                    if (status.hasBootPromoted) {
-                        StatusRow("开机自动提升", actionText(status.bootPromoted))
-                    }
-                    if (status.hasError) {
-                        Spacer(Modifier.height(8.dp))
-                        Text("最近错误：${status.lastError}", fontSize = 12.sp, color = colors.error)
-                    }
-                    if (status.warnings.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        HorizontalDivider()
-                        Spacer(Modifier.height(6.dp))
-                        Text("解析警告：", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.onSurface)
-                        status.warnings.forEach { warning ->
-                            Spacer(Modifier.height(3.dp))
-                            Text("• $warning", fontSize = 12.sp, color = colors.onSurfaceVariantSummary)
+            Card(modifier = Modifier.sectionCard(), insideMargin = PaddingValues(16.dp)) {
+                Text(health.title, fontSize = 19.sp, fontWeight = FontWeight.Medium,
+                    color = if (health.tone == UiTone.ERROR) colors.error else colors.onSurface)
+                Spacer(Modifier.height(6.dp))
+                Text(health.description, fontSize = 14.sp, color = colors.onSurfaceVariantSummary)
+                if (!loading && (pending || !ready || status?.hasBootPromoted == true)) {
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (pending) {
+                            TextButton(text = "取消待生效", enabled = enabled,
+                                modifier = Modifier.weight(1f), onClick = onCancelPending)
                         }
-                    }
-                }
-            }
-        }
-
-        item { SmallTitle(text = "前置安全检查") }
-        item {
-            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                val preflight = snapshot?.preflight
-                when {
-                    preflight != null -> {
-                        StatusRow(
-                            "主题覆盖态",
-                            if (preflight.themeOverride) "已激活（阻断部署）" else "未激活",
-                            valueColor = if (preflight.themeOverride) colors.error else colors.onSurface,
-                        )
-                        val fingerprintText = when (preflight.configFingerprintStatus) {
-                            ConfigFingerprintStatus.MATCH -> "匹配"
-                            ConfigFingerprintStatus.CHANGED -> "已变化（需复扫基线）"
-                            ConfigFingerprintStatus.NO_BASELINE -> "未记录基线"
-                            ConfigFingerprintStatus.UNKNOWN -> "未知"
-                        }
-                        StatusRow(
-                            "系统配置指纹",
-                            fingerprintText,
-                            valueColor = when (preflight.configFingerprintStatus) {
-                                ConfigFingerprintStatus.MATCH -> colors.primary
-                                ConfigFingerprintStatus.CHANGED, ConfigFingerprintStatus.UNKNOWN -> colors.error
-                                ConfigFingerprintStatus.NO_BASELINE -> colors.onSurfaceVariantSummary
-                            },
-                        )
-                        StatusRow(
-                            "原始系统 XML 快照",
-                            if (preflight.baselineXmlReady) "已就绪" else "未就绪",
-                            valueColor = if (preflight.baselineXmlReady) colors.primary else colors.error,
-                        )
-                        StatusRow(
-                            "/product/fonts/MiSansVF.ttf SHA-256",
-                            if (preflight.productMisansVfSha256.isBlank()) {
-                                "未知"
-                            } else {
-                                "${preflight.productMisansVfSha256.take(16)}…"
-                            },
-                        )
-                        if (preflight.warnings.isNotEmpty()) {
-                            Spacer(Modifier.height(8.dp))
-                            HorizontalDivider()
-                            Spacer(Modifier.height(6.dp))
-                            Text("检查警告：", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.onSurface)
-                            preflight.warnings.forEach { warning ->
-                                Spacer(Modifier.height(3.dp))
-                                Text("• $warning", fontSize = 12.sp, color = colors.onSurfaceVariantSummary)
-                            }
-                        }
-                    }
-                    snapshot != null && snapshot.rootGranted && snapshot.ctlExecutable -> {
-                        Text(
-                            text = "当前已安装模块未提供 preflight 能力（可能为 M1 版本），" +
-                                "更新模块后可启用完整 M3 发布与配置副本功能。",
-                            fontSize = 13.sp,
-                            color = colors.onSurfaceVariantSummary,
-                        )
-                    }
-                    else -> {
-                        Text(
-                            text = if (loading) "正在读取前置安全检查…" else
-                                "尚未获取前置安全检查结果（需 Root 且受限管理 CLI 可执行）。",
-                            fontSize = 13.sp,
-                            color = colors.onSurfaceVariantSummary,
-                        )
-                        Spacer(Modifier.height(6.dp))
                         TextButton(
-                            text = "刷新只读状态",
-                            enabled = !loading,
-                            onClick = onRefreshStatus,
-                        )
-                    }
-                }
-            }
-        }
-
-        item { SmallTitle(text = "方案管理与恢复（重启生效）") }
-        item {
-            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                if (actionFeedback != null) {
-                    val accent = if (actionFeedbackIsError) colors.errorContainer else colors.primaryContainer
-                    val onAccent = if (actionFeedbackIsError) colors.onErrorContainer else colors.onPrimaryContainer
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.defaultColors(accent, onAccent),
-                        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = actionFeedback,
-                                modifier = Modifier.weight(1f),
-                                fontSize = 13.sp,
-                                color = onAccent,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            TextButton(text = "关闭", onClick = onDismissActionFeedback)
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                }
-                if (actionBusy) {
-                    Text("正在执行模块操作，完成后将自动刷新状态…", fontSize = 13.sp, color = colors.primary)
-                    Spacer(Modifier.height(10.dp))
-                }
-                if (!operationsEnabled && !actionBusy) {
-                    Text(
-                        text = "需获得 Root 权限且 hyperfonts-ctl 可执行后方可执行方案管理与恢复操作。",
-                        fontSize = 13.sp,
-                        color = colors.onSurfaceVariantSummary,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
-
-                Button(
-                    onClick = onRecordBaseline,
-                    enabled = operationsEnabled,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("记录 / 复扫当前基线")
-                }
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onCancelPending,
-                    enabled = operationsEnabled && status?.hasPending == true,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("撤销待生效方案")
-                }
-                if (operationsEnabled && status?.hasPending == true) {
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = { confirmingReboot = !confirmingReboot },
-                        enabled = operationsEnabled,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) {
-                        Text("立即重启使方案生效")
-                    }
-                    if (confirmingReboot) {
-                        RebootConfirmBar(
-                            enabled = operationsEnabled,
-                            onCancel = { confirmingReboot = false },
-                            onConfirm = {
-                                confirmingReboot = false
-                                onRebootDevice()
+                            text = when {
+                                !ready -> "刷新状态"
+                                pending -> "立即重启"
+                                else -> "立即核验"
                             },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onVerifyAfterReboot,
-                    enabled = operationsEnabled,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = if (status?.hasBootPromoted == true) ButtonDefaults.buttonColorsPrimary()
-                    else ButtonDefaults.buttonColors(),
-                ) {
-                    Text("重启后核验生效")
-                }
-
-                if (lastVerifyResult != null) {
-                    Spacer(Modifier.height(10.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(8.dp))
-                    Text("最近一次重启后核验", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.onSurface)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = lastVerifyResult.summary,
-                        fontSize = 12.sp,
-                        color = if (lastVerifyResult.verified) colors.primary else colors.error,
-                    )
-                    lastVerifyResult.nonRootDigests.forEach { digest ->
-                        Spacer(Modifier.height(4.dp))
-                        StatusRow(
-                            label = digest.path,
-                            value = if (digest.readable && !digest.sha256.isNullOrBlank()) {
-                                "${digest.sha256.take(16)}… · ${PreviewMath.formatFileSize(digest.sizeBytes ?: 0L)}"
-                            } else {
-                                "不可读：${digest.error ?: "未知原因"}"
+                            onClick = when {
+                                !ready -> onRefreshStatus
+                                pending -> onRequestReboot
+                                else -> onVerifyAfterReboot
                             },
-                            valueColor = if (digest.readable) colors.onSurface else colors.error,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            enabled = !busy,
                         )
                     }
                 }
-
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        confirmingRollback = if (confirmingRollback == RollbackConfirmation.EMPTY) {
-                            null
-                        } else {
-                            RollbackConfirmation.EMPTY
-                        }
-                    },
-                    enabled = operationsEnabled,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("恢复系统默认字体")
-                }
-                if (confirmingRollback == RollbackConfirmation.EMPTY) {
-                    RollbackConfirmBar(
-                        question = "确认计划清除覆盖并恢复系统默认字体（重启后生效）？",
-                        confirmLabel = "确认清除",
-                        enabled = operationsEnabled,
-                        onCancel = { confirmingRollback = null },
-                        onConfirm = {
-                            confirmingRollback = null
-                            onRollbackToEmpty()
-                        },
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-                val lastVerified = status?.lastVerifiedReleaseId
-                Button(
-                    onClick = {
-                        confirmingRollback = if (confirmingRollback == RollbackConfirmation.LAST_VERIFIED) {
-                            null
-                        } else {
-                            RollbackConfirmation.LAST_VERIFIED
-                        }
-                    },
-                    enabled = operationsEnabled && lastVerified != null &&
-                        lastVerified.isNotEmpty() && lastVerified != "none",
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("回退上一份已验证方案")
-                }
-                if (confirmingRollback == RollbackConfirmation.LAST_VERIFIED) {
-                    RollbackConfirmBar(
-                        question = "确认回退上一份已验证方案（重启后生效）？",
-                        confirmLabel = "确认回退",
-                        enabled = operationsEnabled,
-                        onCancel = { confirmingRollback = null },
-                        onConfirm = {
-                            confirmingRollback = null
-                            onRollbackToLastVerified()
-                        },
-                    )
-                }
             }
         }
-
-        item { SmallTitle(text = "安全与恢复边界说明") }
+        item { SmallTitle(text = "字体方案") }
         item {
-            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                Text(
-                    text = "所有变更均经受限白名单 CLI 暂存校验后写入待生效态，重启前可撤销；" +
-                        "保存方案或回退绝不自动重启，仅在用户显式点击并二次确认「立即重启」后才发起重启。",
-                    fontSize = 13.sp,
-                    color = colors.onSurface,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "客户端绝不直接写入系统分区、厂商主题目录或 /data/fonts；" +
-                        "不以 dumpsys font 判定生效，重启后通过 CLI 校验与非 Root 字体摘要读取核验。",
-                    fontSize = 13.sp,
-                    color = colors.onSurfaceVariantSummary,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "如遇异常，可随时在 SukiSU Ultra 中禁用 HyperFonts 模块后重启兜底恢复。",
-                    fontSize = 13.sp,
-                    color = colors.onSurfaceVariantSummary,
-                )
+            PreferenceGroup {
+                StatusRow("当前使用的字体", when {
+                    status == null -> "未获取"
+                    preflight?.warnings?.any { "theme_override" in it } == true -> "无法判断"
+                    preflight?.themeOverride == true -> "主题字体"
+                    status.warnings.isNotEmpty() || status.activeReleaseId.isBlank() -> "无法判断"
+                    status.hasBootPromoted && status.bootPromoted.isClear -> "系统默认字体（待核验）"
+                    status.hasBootPromoted -> "自定义字体方案（待核验）"
+                    status.activeReleaseId != "none" && (status.moduleDisabled || !status.payloadPresent) -> "无法判断"
+                    status.activeReleaseId != "none" -> "自定义字体方案"
+                    preflight == null || status.baseline == BaselineKind.CURRENT_VISIBLE -> "当前系统字体"
+                    else -> "系统默认字体"
+                })
+                StatusRow("重启后将切换为", when {
+                    status == null -> "未获取"
+                    status.warnings.any { "pending" in it } -> "无法判断"
+                    status.pending.isClear -> "恢复系统默认"
+                    status.pending.isApply -> "新字体方案"
+                    status.pending.isNone -> "无"
+                    else -> "无法判断"
+                })
+                StatusRow("系统原始备份", when (status?.baseline) {
+                    BaselineKind.FACTORY_BASELINE -> "已备份出厂字体"
+                    BaselineKind.CURRENT_VISIBLE -> "已记录当前字体（非出厂原版）"
+                    BaselineKind.ABSENT -> "尚未记录"
+                    else -> "无法判断"
+                })
+                StatusRow("上次正常使用的方案", when {
+                    status == null -> "未获取"
+                    hasLast -> "有可用备份"
+                    last == "none" -> "无"
+                    else -> "无法判断"
+                })
+                if (status?.hasError == true || actionError != null) {
+                    Text("上次操作出现问题，请查看技术诊断信息", color = colors.error,
+                        modifier = Modifier.padding(16.dp))
+                }
             }
         }
+        item { SmallTitle(text = "环境检查") }
+        item {
+            PreferenceGroup {
+                StatusRow("Root 权限", when (snapshot?.rootGranted) {
+                    true -> "已授权"
+                    false -> "未授权"
+                    null -> "未获取"
+                })
+                StatusRow("字体模块", snapshot?.moduleLabel() ?: "未获取")
+                StatusRow("挂载模式", when (snapshot?.vfsRuleStatus?.kind) {
+                    VfsRuleKind.VFS_ENABLED -> "VFS 推荐模式"
+                    VfsRuleKind.OVERLAY_DISABLE_UMOUNT -> "兼容模式（全局关闭隐藏）"
+                    VfsRuleKind.UNKNOWN, null -> "未获取"
+                    else -> "未配置（可能不生效）"
+                })
+                StatusRow("主题字体冲突", when (preflight?.themeOverride) {
+                    false -> "无冲突"
+                    true -> "有冲突，请先切回默认字体"
+                    null -> "未获取"
+                })
+                StatusRow("系统配置检查", when (preflight?.configFingerprintStatus) {
+                    ConfigFingerprintStatus.MATCH -> "正常"
+                    ConfigFingerprintStatus.CHANGED -> "系统配置已变，请重新记录备份"
+                    ConfigFingerprintStatus.NO_BASELINE -> "尚未记录"
+                    else -> "无法判断"
+                })
+            }
+        }
+        item { SmallTitle(text = "常用操作") }
+        item {
+            PreferenceGroup {
+                ArrowPreference(title = "检查新字体是否生效",
+                    summary = lastVerifyResult?.let { "上次检查：${it.userSummary()}" }
+                        ?: "重启手机后点这里，确认新字体已正常显示",
+                    enabled = enabled && !pending, onClick = onVerifyAfterReboot)
+                ArrowPreference(title = "重新记录系统状态",
+                    summary = "系统升级或切回默认字体后点这里更新记录",
+                    enabled = enabled, onClick = onRecordBaseline)
+                ArrowPreference(title = "退回上次正常使用的字体",
+                    summary = if (hasLast) "回到上一次成功生效的字体，重启后生效" else "暂无可用备份",
+                    enabled = enabled && hasLast, onClick = { confirmingRollback = RollbackConfirmation.LAST_VERIFIED })
+                ArrowPreference(title = "恢复系统默认字体",
+                    summary = "移除自定义字体，还原小米自带字体，重启后生效",
+                    enabled = enabled, onClick = { confirmingRollback = RollbackConfirmation.EMPTY })
+            }
+        }
+        item { SmallTitle(text = "更多信息") }
+        item {
+            PreferenceGroup {
+                ArrowPreference(title = "技术诊断信息", onClick = { sheet = "技术诊断信息" })
+                ArrowPreference(title = "安全与恢复说明", onClick = { sheet = "安全与恢复说明" })
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
     }
-}
 
-@Composable
-internal fun RebootConfirmBar(
-    enabled: Boolean,
-    onCancel: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    val colors = MiuixTheme.colorScheme
-    Spacer(Modifier.height(8.dp))
-    HorizontalDivider()
-    Spacer(Modifier.height(8.dp))
-    Text(
-        text = "确认立即重启手机以使待生效方案生效？请确保其他应用数据已保存。",
-        fontSize = 13.sp,
-        color = colors.error,
+    MiuixConfirmDialog(
+        show = confirmingRollback == RollbackConfirmation.EMPTY,
+        title = "恢复系统默认字体",
+        summary = "重启后将移除自定义字体，恢复系统默认字体。" +
+            "不会改写系统分区；重启前可撤销，且绝不自动重启。",
+        confirmLabel = "确认恢复",
+        onDismiss = { confirmingRollback = null },
+        onConfirm = onRollbackToEmpty,
     )
-    Spacer(Modifier.height(6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(text = "稍后重启", onClick = onCancel)
-        TextButton(
-            text = "确认重启",
-            enabled = enabled,
-            onClick = onConfirm,
-            colors = ButtonDefaults.textButtonColorsPrimary(),
-        )
-    }
-}
 
-@Composable
-private fun RollbackConfirmBar(
-    question: String,
-    confirmLabel: String,
-    enabled: Boolean,
-    onCancel: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    val colors = MiuixTheme.colorScheme
-    Spacer(Modifier.height(8.dp))
-    HorizontalDivider()
-    Spacer(Modifier.height(8.dp))
-    Text(text = question, fontSize = 13.sp, color = colors.error)
-    Spacer(Modifier.height(6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(text = "取消", onClick = onCancel)
-        TextButton(
-            text = confirmLabel,
-            enabled = enabled,
-            onClick = onConfirm,
-            colors = ButtonDefaults.textButtonColorsPrimary(),
-        )
-    }
-}
+    MiuixConfirmDialog(
+        show = confirmingRollback == RollbackConfirmation.LAST_VERIFIED,
+        title = "退回上次正常使用的字体",
+        summary = "重启后将使用上一次确认正常的字体。" +
+            "当前生效配置在重启前保持不变，可随时撤销。",
+        confirmLabel = "确认回退",
+        onDismiss = { confirmingRollback = null },
+        onConfirm = onRollbackToLastVerified,
+    )
 
-@Composable
-private fun StatusRow(label: String, value: String, valueColor: Color? = null) {
-    val colors = MiuixTheme.colorScheme
-    androidx.compose.foundation.layout.Row(
-        modifier = androidx.compose.ui.Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+    WindowBottomSheet(
+        show = sheet != null,
+        title = sheet.orEmpty(),
+        insideMargin = DpSize(16.dp, 0.dp),
+        onDismissRequest = { sheet = null },
+        endAction = {
+            IconButton(onClick = { sheet = null }) { Icon(MiuixIcons.Close, contentDescription = "关闭") }
+        },
     ) {
-        Text(
-            text = label,
-            modifier = androidx.compose.ui.Modifier.padding(end = 12.dp),
-            fontSize = 13.sp,
-            color = colors.onSurfaceVariantSummary,
-        )
-        Text(
-            text = value,
-            modifier = androidx.compose.ui.Modifier.weight(1f),
-            fontSize = 13.sp,
-            color = valueColor ?: colors.onSurface,
-            textAlign = TextAlign.End,
-        )
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (sheet == "技术诊断信息") {
+                val rule by produceState<String?>(null, snapshot) {
+                    if (snapshot?.rootGranted == true) {
+                        value = withContext(Dispatchers.IO) { readDiagnosticRule() }
+                    }
+                }
+                SelectionContainer {
+                    Text(diagnostics(snapshot, loadError, actionError, lastVerifyResult, rule), fontSize = 14.sp)
+                }
+            } else if (sheet != null) {
+                Text("系统文件保持原样。字体模块会单独保存并检查新方案，不改写系统字体、主题目录或系统字体数据。")
+                Text("应用绝不自动重启。重启前可以取消方案，只有你点击立即重启并再次确认，应用才会重启手机。")
+                Text("如果字体显示异常，可在 SukiSU Ultra 中关闭 HyperFonts 模块，再重启手机恢复。")
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreferenceGroup(content: @Composable () -> Unit) {
+    Card(modifier = Modifier.sectionCard(), insideMargin = PaddingValues(0.dp)) { content() }
+}
+
+@Composable
+private fun StatusRow(title: String, value: String) {
+    BasicComponent(title = title, endActions = {
+        Text(value, modifier = Modifier.widthIn(max = 160.dp), textAlign = TextAlign.End,
+            fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+    })
+}
+
+internal fun RebootVerifyResult.userSummary() =
+    if (verified) "已确认字体生效" else "暂时无法确认，请查看技术诊断信息"
+
+private fun DeviceModuleSnapshot.moduleLabel(): String = when {
+    !rootGranted -> "未获取"
+    !ctlAvailable && moduleVersion == null -> "未安装"
+    !ctlExecutable -> "无法使用"
+    status?.moduleDisabled == true || preflight?.moduleDisabled == true -> "已禁用"
+    status == null -> "无法判断"
+    else -> "已启用" + moduleVersion?.version?.takeIf { it.isNotBlank() }
+        ?.let { " · v${it.trimStart('v', 'V')}" }.orEmpty()
+}
+
+internal fun DeviceModuleSnapshot.readyForSwitch() =
+    rootGranted && ctlExecutable && status?.moduleDisabled == false &&
+        preflight?.moduleDisabled == false && !preflight.themeOverride &&
+        vfsRuleStatus.isMountChannelReady && status.warnings.isEmpty() && preflight.warnings.isEmpty() &&
+        preflight.configFingerprintStatus != ConfigFingerprintStatus.CHANGED &&
+        preflight.configFingerprintStatus != ConfigFingerprintStatus.UNKNOWN
+
+private fun healthStateOf(snapshot: DeviceModuleSnapshot?, loading: Boolean): HealthState = when {
+    loading -> HealthState("正在检查字体模块", "请稍候…", UiTone.NEUTRAL)
+    snapshot == null -> HealthState("未能读取模块状态", "请刷新状态后再试", UiTone.WARNING)
+    !snapshot.rootGranted -> HealthState("需要 Root 权限", "请在 SukiSU Ultra 中允许本应用获取 Root 权限，然后点击刷新", UiTone.ERROR)
+    !snapshot.ctlAvailable && snapshot.moduleVersion == null ->
+        HealthState("尚未安装字体模块", "请在 SukiSU Ultra 中安装 HyperFonts 模块并重启手机", UiTone.ERROR)
+    !snapshot.ctlExecutable -> HealthState("字体模块无法运行", "请在 SukiSU Ultra 中重新安装字体模块并重启手机", UiTone.ERROR)
+    snapshot.status?.warnings?.isNotEmpty() == true || snapshot.preflight?.warnings?.isNotEmpty() == true ->
+        HealthState("模块信息不完整", "请刷新状态，或查看技术诊断信息", UiTone.WARNING)
+    snapshot.status?.moduleDisabled == true || snapshot.preflight?.moduleDisabled == true ->
+        HealthState("字体模块已禁用", "请在 SukiSU Ultra 中启用字体模块并重启手机", UiTone.WARNING)
+    snapshot.preflight?.themeOverride == true ->
+        HealthState("请先关闭主题字体", "当前正在使用小米主题商店的字体，请先到「主题壁纸」恢复系统默认字体，否则无法更换", UiTone.WARNING)
+    !snapshot.vfsRuleStatus.isMountChannelReady ->
+        HealthState("字体挂载模式未就绪", "请在 Hybrid Mount 中为 HyperFonts 设置 VFS 模式，再刷新状态", UiTone.WARNING)
+    snapshot.preflight?.configFingerprintStatus == ConfigFingerprintStatus.CHANGED ->
+        HealthState("系统字体配置有变化", "请在下方重新记录系统状态", UiTone.WARNING)
+    !snapshot.readyForSwitch() -> HealthState("暂时无法确认模块状态", "请刷新重试，仍有问题时请检查模块版本和技术诊断信息", UiTone.WARNING)
+    snapshot.status?.hasPending == true -> HealthState(
+        if (snapshot.status.pending.isClear) "重启后将恢复系统默认字体" else "新字体已就绪，重启后生效",
+        "方案已保存，重启手机即可启用；重启前随时可以取消", UiTone.HIGHLIGHT)
+    snapshot.status?.hasBootPromoted == true -> HealthState(
+        if (snapshot.status.bootPromoted.isClear) "已恢复系统字体，建议核验" else "已切换到新字体，建议核验",
+        "点击下方按钮确认系统已正确加载字体", UiTone.HIGHLIGHT)
+    snapshot.vfsRuleStatus.isCompatibilityFallback -> HealthState("字体模块运行正常（兼容模式）",
+        "当前可正常换字，但兼容模式会影响其他模块的 Root 隐藏，推荐改用 VFS 规则", UiTone.WARNING)
+    else -> HealthState("字体模块运行正常", "可以随时在字体库中选择并应用新字体", UiTone.HIGHLIGHT)
+}
+
+// Read only the two fixed paths used by the status client. Never acquire a new shell here.
+private fun readDiagnosticRule(): String {
+    val unavailable = "未能读取规则原文"
+    return runCatching {
+        val shell = Shell.getCachedShell()?.takeIf { it.isRoot } ?: return unavailable
+        val current = HyperFontsCtlContract.DEFAULT_CONFIG_PATH
+        val legacy = HyperFontsCtlContract.LEGACY_CONFIG_PATH
+        val lines = mutableListOf<String>()
+        val result = shell.newJob()
+            .add("if [ -f '$current' ]; then cat '$current'; else cat '$legacy'; fi")
+            .to(lines, mutableListOf<String>()).exec()
+        if (result.isSuccess) diagnosticRuleLines(lines).ifBlank { "未找到相关规则" } else unavailable
+    }.getOrDefault(unavailable)
+}
+
+internal fun diagnosticRuleLines(lines: List<String>): String = buildString {
+    var global = true
+    var target = false
+    for (line in lines) {
+        val entry = line.substringBefore('#').trim()
+        if (entry.startsWith('[')) {
+            global = false
+            target = entry.removePrefix("[").removeSuffix("]").trim() == "rules.hyperfonts" && entry.endsWith(']')
+            if (target) appendLine(line)
+        } else if ('=' in entry) {
+            val key = entry.substringBefore('=').trim()
+            if ((target && key == "default_mode") ||
+                (global && key in setOf("default_mode", "mount_mode", "disable_umount"))) {
+                appendLine(line)
+            }
+        }
+    }
+}.trimEnd()
+
+private fun diagnostics(snapshot: DeviceModuleSnapshot?, loadError: String?, actionError: String?,
+    verify: RebootVerifyResult?, rule: String?) = buildString {
+    listOfNotNull(loadError, snapshot?.error, actionError).distinct().forEach { appendLine(it) }
+    if (snapshot == null) appendLine("尚未读取模块状态")
+    snapshot?.run {
+        appendLine("Root = $rootGranted · 模块 ${moduleVersionText(moduleVersion)}")
+        appendLine("hyperfonts-ctl: available=$ctlAvailable executable=$ctlExecutable")
+        if (rootGranted) {
+            appendLine("Hybrid Mount（当前规则原文）")
+            appendLine(rule ?: "正在读取…")
+        }
+        appendLine("Hybrid Mount（上次状态检查）")
+        appendLine(vfsRuleText(vfsRuleStatus))
+        appendLine("mode=${vfsRuleStatus.mode} disable_umount=${vfsRuleStatus.disableUmount}")
+        appendLine("key_miui_font_weight_scale=${systemWeightScaleText(systemFontSettings?.weightScale)}")
+        appendLine("is_default_font=${isDefaultFontText(systemFontSettings?.isDefaultFont)}")
+        status?.run {
+            appendLine()
+            appendLine("baseline=${baselineText(baseline)}")
+            appendLine("active=${releaseText(activeReleaseId)}")
+            appendLine("pending=${actionText(pending)}")
+            appendLine("last_verified=${releaseText(lastVerifiedReleaseId)}")
+            appendLine("boot_promoted=${actionText(bootPromoted)}")
+            appendLine("module_disabled=${if (moduleDisabled) 1 else 0} payload_present=${if (payloadPresent) 1 else 0}")
+            appendLine("last_error=$lastError")
+            warnings.forEach { appendLine("解析警告：$it") }
+        } ?: appendLine("status 未获取")
+        preflight?.run {
+            appendLine()
+            appendLine("preflight module_disabled=$moduleDisabled")
+            appendLine("theme_override=$themeOverride theme_fonts_dir=$themeFontsDir")
+            appendLine("theme_webview_target=$themeWebviewTarget")
+            appendLine("misans_overlay_target=$misansOverlayTarget")
+            appendLine("config_fingerprint_status=$configFingerprintStatus")
+            appendLine("config_fingerprint=$configFingerprint")
+            appendLine("baseline_config_fingerprint=$baselineConfigFingerprint")
+            appendLine("原始 XML 快照 baseline_xml_ready=$baselineXmlReady")
+            appendLine("/product/fonts/MiSansVF.ttf SHA-256")
+            appendLine(productMisansVfSha256.ifBlank { "未知" })
+            warnings.forEach { appendLine("检查警告：$it") }
+        } ?: appendLine("preflight 未获取")
+    }
+    verify?.run {
+        appendLine()
+        appendLine("最近一次核验（不依赖 dumpsys font）")
+        appendLine(summary)
+        appendLine("exit=${ctlResult.exitCode} ${ctlResult.stdout} ${ctlResult.stderr}")
+        nonRootDigests.forEach { appendLine("${it.path} · ${it.sizeBytes} bytes · ${it.sha256 ?: it.error}") }
     }
 }
 
@@ -543,7 +467,7 @@ private fun baselineText(kind: BaselineKind): String = when (kind) {
 
 private fun releaseText(id: String): String = if (id == "none" || id.isEmpty()) "无（none）" else id
 
-private fun actionText(action: CtlActionState): String = when {
+internal fun actionText(action: CtlActionState): String = when {
     action.isNone -> "无（none）"
     action.isApply -> "待应用（apply:${action.releaseId}）"
     action.isClear -> "待清除（clear:${action.releaseId}）"

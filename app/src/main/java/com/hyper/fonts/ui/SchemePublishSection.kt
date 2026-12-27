@@ -39,18 +39,16 @@ import com.hyper.fonts.scheme.WeightMappingMode
 import com.hyper.fonts.sfnt.FontContainerType
 import com.hyper.fonts.sfnt.ParsedFontFile
 import com.hyper.fonts.sfnt.VariableAxis
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.Slider
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import kotlin.math.roundToInt
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** HyperOS 4 weight strategy: on-device static instantiation, single-file override, or experimental XML mapping. */
 @Composable
@@ -61,7 +59,6 @@ fun WeightMappingSection(
     onApplyPreviewWght: (Float) -> Unit,
     originalDisplayName: String,
     currentPreviewWght: Float?,
-    staticWeightClass: Int?,
     faceAxes: List<VariableAxis>,
     containerType: FontContainerType?,
     faceIndex: Int,
@@ -76,128 +73,89 @@ fun WeightMappingSection(
 ) {
     val colors = MiuixTheme.colorScheme
     Column(modifier = modifier.fillMaxWidth()) {
-        SmallTitle(text = "HyperOS 4 字重策略", modifier = Modifier.padding(top = 4.dp))
-        Spacer(Modifier.height(8.dp))
-        Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-            if (faceAxes.isEmpty()) {
-                Text(
-                    text = "当前为静态字体（usWeightClass = ${staticWeightClass ?: "未知"}），" +
-                        "不含 wght 可变轴。将采用单文件同名覆盖 /product/fonts/MiSansVF.ttf，" +
-                        "可直接锁定当前字重；系统粗细滑块不会动态改变笔画粗细。",
-                    fontSize = 13.sp,
-                    color = colors.onSurfaceVariantSummary,
-                )
-                return@Card
-            }
-
-            val effectiveWght = (currentPreviewWght ?: wghtAxis?.defaultValue ?: 400f)
-                .takeIf { it.isFinite() } ?: 400f
-            val resolvedPinned = StaticInstanceNaming.resolvePinnedCoordinates(
-                faceAxes,
-                currentAxisValues,
-            ).getOrNull()
-            val pinnedSummary = resolvedPinned?.let { StaticInstanceNaming.formatPinnedAxesSummary(it) }
-            val suggestedOutputName = resolvedPinned?.let {
-                StaticInstanceNaming.suggestDisplayName(
-                    originalDisplayName = originalDisplayName,
-                    axes = faceAxes,
-                    pinnedCoordinates = it,
-                    faceIndex = faceIndex,
-                    faceCount = faceCount,
-                    outputContainer = FontContainerType.TTF,
-                )
-            }
-            val instantiateCommand = StaticInstantiateCommandBuilder.buildCommand(
-                originalDisplayName,
-                effectiveWght,
+        val effectiveWght = (currentPreviewWght ?: wghtAxis?.defaultValue ?: 400f)
+            .takeIf { it.isFinite() } ?: 400f
+        val resolvedPinned = StaticInstanceNaming.resolvePinnedCoordinates(
+            faceAxes,
+            currentAxisValues,
+        ).getOrNull()
+        val suggestedOutputName = resolvedPinned?.let {
+            StaticInstanceNaming.suggestDisplayName(
+                originalDisplayName = originalDisplayName,
+                axes = faceAxes,
+                pinnedCoordinates = it,
+                faceIndex = faceIndex,
+                faceCount = faceCount,
+                outputContainer = FontContainerType.TTF,
             )
-            val context = LocalContext.current
-            var copiedCommand by remember(instantiateCommand) { mutableStateOf(false) }
-            var showOfflineCmd by remember { mutableStateOf(false) }
+        }
+        val instantiateCommand = StaticInstantiateCommandBuilder.buildCommand(
+            originalDisplayName,
+            effectiveWght,
+        )
+        val context = LocalContext.current
+        var copiedCommand by remember(instantiateCommand) { mutableStateOf(false) }
 
+        // Path 1 · recommended
+        Card(modifier = Modifier.sectionCard(), insideMargin = PaddingValues(16.dp)) {
+            val followsSystem = containerType == FontContainerType.TTF && wghtAxis != null
             Text(
-                text = "路径 1 · 保留系统粗细滑块联动（推荐）",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.onSurface,
+                text = if (followsSystem) "跟随系统粗细滑块（推荐）" else "无法跟随系统粗细滑块",
+                fontSize = 16.sp, fontWeight = FontWeight.Medium,
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
-                text = if (containerType == FontContainerType.TTF && wghtAxis != null) {
-                    "直接单文件覆盖 /product/fonts/MiSansVF.ttf（零 XML 覆盖），" +
-                        "部署重启后可在「系统设置 → 字体样式和大小」拖动粗细滑块实时调节字重。"
-                } else {
-                    val formatNote = "当前字体为 ${containerType?.name ?: "未知"} 格式" +
-                        if (wghtAxis == null) "且不含 wght 轴" else ""
-                    "$formatNote，无法直接同名覆盖保留滑块联动；" +
-                        "可通过下方路径 2 在设备端静态化为单字面静态字体后再部署。"
-                },
+                text = if (followsSystem) "应用重启后，仍可在系统设置里自由调节字体粗细"
+                    else "请使用支持调节粗细的 TTF 字体，或在下方生成独立字体。",
                 fontSize = 12.sp,
                 color = colors.onSurfaceVariantSummary,
             )
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(10.dp))
+        }
 
-            Text(
-                text = "路径 2 · 锁定目标字重（设备端静态化）",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.onSurface,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "当前锁定坐标：${pinnedSummary ?: "坐标无效，请检查上方可变轴设置"}",
-                fontSize = 12.sp,
-                color = colors.onSurface,
-            )
+        Spacer(Modifier.height(10.dp))
+        // Path 2 · static instance
+        Card(modifier = Modifier.sectionCard(), insideMargin = PaddingValues(16.dp)) {
+            Text("固定当前粗细（生成独立字体）", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(6.dp))
+            Text("在手机本地生成固定粗细的字体并加入字体库，不再随系统滑块变化",
+                fontSize = 14.sp, color = colors.onSurfaceVariantSummary)
+            if (resolvedPinned == null) Text("无法生成，请检查上方的调节范围", color = colors.error)
             if (suggestedOutputName != null) {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "预计输出名称：$suggestedOutputName（实际扩展名以产物格式为准）",
+                    text = "预计文件名：$suggestedOutputName",
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariantSummary,
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "使用应用内置 HarfBuzz 在私有目录离线静态化（移除 fvar 等可变表），" +
-                    "无需 Root，不修改源字体，自动校验并加入字体库。",
-                fontSize = 12.sp,
-                color = colors.onSurfaceVariantSummary,
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
+            Spacer(Modifier.height(10.dp))
+            TextButton(
+                text = if (instantiating) "正在生成…" else "生成并加入字体库",
                 onClick = { resolvedPinned?.let(onInstantiateStatic) },
                 enabled = !instantiating && !actionBusy && resolvedPinned != null,
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) {
-                Text(if (instantiating) "正在设备端静态化…" else "生成静态字体并加入字体库")
-            }
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
 
             val result = instantiateResult
             if (result != null) {
-                Spacer(Modifier.height(8.dp))
-                val accent = if (result.success) colors.primaryContainer else colors.errorContainer
-                val onAccent = if (result.success) colors.onPrimaryContainer else colors.onErrorContainer
-                Card(
+                Spacer(Modifier.height(10.dp))
+                val onAccent = if (result.success) colors.onSurface else colors.error
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.defaultColors(accent, onAccent),
-                    insideMargin = PaddingValues(12.dp),
                 ) {
                     if (!result.success) {
                         Text(
-                            text = "设备端静态化失败：${result.errorMessage ?: "未知错误"}",
+                            text = "生成失败，请检查字体文件或查看下方详情",
                             fontSize = 13.sp,
                             color = onAccent,
                         )
                     } else {
                         Text(
                             text = if (result.alreadyExisted) {
-                                "字体库中已存在相同静态字体（SHA-256 去重）"
+                                "字体库中已有相同的字体"
                             } else {
-                                "已生成静态字体并加入字体库"
+                                "已生成独立字体并加入字体库"
                             },
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
@@ -218,122 +176,107 @@ fun WeightMappingSection(
                             fontSize = 12.sp,
                             color = onAccent,
                         )
-                        result.parsedOutput?.faces?.firstOrNull()?.weightClass?.let { weightClass ->
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "静态 usWeightClass：$weightClass",
-                                fontSize = 12.sp,
-                                color = onAccent,
-                            )
-                        }
                         val status = result.parsedOutput?.deployability?.status ?: record?.deployabilityStatus
                         if (status != null) {
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "可部署性：${deployabilityLabel(status)}",
+                                text = "应用条件：${deployabilityLabel(status)}",
                                 fontSize = 12.sp,
                                 color = onAccent,
                             )
                         }
-                        result.warnings.forEach { warning ->
-                            Spacer(Modifier.height(2.dp))
-                            Text("• $warning", fontSize = 12.sp, color = onAccent)
-                        }
                         if (record != null) {
                             Spacer(Modifier.height(8.dp))
-                            Button(
+                            TextButton(
+                                text = if (record.deployable) "打开并应用" else "打开预览",
                                 onClick = { onOpenGeneratedFont(record) },
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColorsPrimary(),
-                            ) {
-                                Text(
-                                    if (record.deployable) "打开该静态字体去部署" else "打开该静态字体预览",
-                                )
-                            }
+                                colors = ButtonDefaults.textButtonColorsPrimary(),
+                            )
                         }
                     }
                 }
             }
+        }
 
-            if (wghtAxis != null) {
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(10.dp))
-
-                TextButton(
-                    text = if (showOfflineCmd) "收起开发机离线静态化命令" else "高级：查看开发机离线静态化命令",
-                    onClick = { showOfflineCmd = !showOfflineCmd },
+        instantiateResult?.let { result ->
+            val details = listOfNotNull(
+                result.errorMessage,
+                result.parsedOutput?.let { "usWeightClass = ${it.faces.firstOrNull()?.weightClass}\nSHA-256 = ${it.sha256}" },
+                resolvedPinned?.let { StaticInstanceNaming.formatPinnedAxesSummary(it) },
+            ) + result.warnings
+            if (details.isNotEmpty()) {
+                var showDetails by remember(result) { mutableStateOf(false) }
+                TextButton(text = if (showDetails) "收起详情" else "查看生成详情",
+                    modifier = Modifier.sectionCard(), onClick = { showDetails = !showDetails })
+                if (showDetails) Text(details.joinToString("\n"), modifier = Modifier.padding(horizontal = 28.dp))
+            }
+        }
+        if (wghtAxis != null) {
+            Spacer(Modifier.height(10.dp))
+            var advancedOpen by remember { mutableStateOf(false) }
+            Card(modifier = Modifier.sectionCard(), insideMargin = PaddingValues(0.dp)) {
+                ArrowPreference(
+                    title = "高级选项",
+                    summary = if (advancedOpen) "点击收起" else "离线生成命令和实验性粗细设置",
+                    onClick = { advancedOpen = !advancedOpen },
                 )
-                if (showOfflineCmd) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "也可在开发机运行以下命令静态化（移除 fvar），再将生成的静态 TTF 导入本应用单文件覆盖：",
-                        fontSize = 12.sp,
-                        color = colors.onSurfaceVariantSummary,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                    ) {
+                if (advancedOpen) {
+                    HorizontalDivider()
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Text(
-                            text = instantiateCommand,
+                            text = "开发机离线静态化命令（wght = ${effectiveWght.roundToInt()}）",
                             fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium,
                             color = colors.onSurface,
                         )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    TextButton(
-                        text = "复制静态化命令",
-                        onClick = {
-                            val clipboard = context.getSystemService(ClipboardManager::class.java)
-                            clipboard?.setPrimaryClip(
-                                ClipData.newPlainText("HyperFonts instantiate", instantiateCommand),
-                            )
-                            copiedCommand = true
-                        },
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                    )
-                    if (copiedCommand) {
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "已复制到剪贴板",
-                            fontSize = 12.sp,
-                            color = colors.primary,
+                            text = "也可在开发机运行以下命令静态化（移除 fvar），再导入应用单文件覆盖：",
+                            fontSize = 11.sp,
+                            color = colors.onSurfaceVariantSummary,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                            Text(
+                                text = instantiateCommand,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = colors.onSurface,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        TextButton(
+                            text = if (copiedCommand) "已复制到剪贴板" else "复制静态化命令",
+                            onClick = {
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(
+                                    ClipData.newPlainText("HyperFonts instantiate", instantiateCommand),
+                                )
+                                copiedCommand = true
+                            },
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider()
+                        Spacer(Modifier.height(10.dp))
+                        ExperimentalXmlMappingContent(
+                            wghtAxis = wghtAxis,
+                            mappingConfig = mappingConfig,
+                            onMappingConfigChange = onMappingConfigChange,
+                            onApplyPreviewWght = onApplyPreviewWght,
                         )
                     }
                 }
-
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(10.dp))
-
-                var showExperimentalXml by remember(wghtAxis) {
-                    mutableStateOf(mappingConfig.mode != WeightMappingMode.KEEP_SYSTEM_DEFAULT)
-                }
+            }
+            if (!advancedOpen && mappingConfig.mode != WeightMappingMode.KEEP_SYSTEM_DEFAULT) {
+                Spacer(Modifier.height(6.dp))
                 TextButton(
-                    text = if (showExperimentalXml) "收起实验性 XML 映射" else "展开实验性 XML 映射",
-                    onClick = { showExperimentalXml = !showExperimentalXml },
+                    text = "恢复系统默认调节方式",
+                    modifier = Modifier.sectionCard(),
+                    onClick = { onMappingConfigChange(WeightMappingConfig()) },
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
                 )
-                if (!showExperimentalXml && mappingConfig.mode != WeightMappingMode.KEEP_SYSTEM_DEFAULT) {
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(
-                        text = "切回推荐单文件覆盖",
-                        onClick = { onMappingConfigChange(WeightMappingConfig()) },
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                    )
-                }
-                if (showExperimentalXml) {
-                    Spacer(Modifier.height(8.dp))
-                    ExperimentalXmlMappingContent(
-                        wghtAxis = wghtAxis,
-                        mappingConfig = mappingConfig,
-                        onMappingConfigChange = onMappingConfigChange,
-                        onApplyPreviewWght = onApplyPreviewWght,
-                    )
-                }
             }
         }
     }
@@ -348,12 +291,11 @@ private fun ExperimentalXmlMappingContent(
     onApplyPreviewWght: (Float) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    Text(
-        text = "M4 真机实测确认：HyperOS 4 由系统粗细滑块显式控制可变字体 wght 轴，" +
-            "仅改写 hyper_fonts.xml / hyper_font_fallback.xml 的 stylevalue 对 MiSansVF.ttf 渲染粗细无效；" +
-            "以下选项仅保留用于兼容性研究或非常规轴范围测试。",
-        fontSize = 12.sp,
-        color = colors.error,
+    NoticeBanner(
+        title = "实验性 XML 映射 · HyperOS 4 实测限制",
+        detail = "仅改写 hyper_fonts.xml / hyper_font_fallback.xml 的 stylevalue 对 MiSansVF.ttf 渲染粗细无效；" +
+            "以下选项仅保留用于兼容性研究或非常规轴范围测试，不推荐用于发布。",
+        tone = UiTone.ERROR,
     )
     Spacer(Modifier.height(10.dp))
     Row(
@@ -498,199 +440,151 @@ private fun ExperimentalXmlMappingContent(
     }
 }
 
-/** Preflight checklist, target deployment mode, and staged scheme save action. */
+/** Content for the "部署方案确认" BottomSheet: preflight checklist, blockers, and staged save action. */
 @Composable
 fun SchemePublishSection(
     parsedFile: ParsedFontFile?,
     fontFile: File,
+    displayName: String,
     faceIndex: Int,
     mappingConfig: WeightMappingConfig,
     statusSnapshot: DeviceModuleSnapshot?,
     statusLoading: Boolean,
+    statusError: String? = null,
     actionBusy: Boolean,
-    actionFeedback: String?,
-    actionFeedbackIsError: Boolean,
     onRefreshStatus: () -> Unit,
     onPublish: (ParsedFontFile, File, Int, WeightMappingConfig, DeviceModuleSnapshot) -> Unit,
     onRecordBaseline: () -> Unit,
     onCancelPending: () -> Unit,
-    onRebootDevice: () -> Unit,
+    onRequestReboot: () -> Unit,
+    onDismissSheet: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
-    var confirmingReboot by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxWidth()) {
-        SmallTitle(text = "发布字体方案（暂存校验 · 重启生效）", modifier = Modifier.padding(top = 4.dp))
-        Spacer(Modifier.height(8.dp))
-        Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-            if (parsedFile == null) {
-                Text("正在解析字体…", fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
-                return@Card
-            }
+        if (parsedFile == null) {
+            Text("正在解析字体…", fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
+            return@Column
+        }
 
-            val snapshot = statusSnapshot
-            val validation = remember(parsedFile, faceIndex, mappingConfig, snapshot) {
-                DeploymentPlanValidator.validate(
-                    parsedFont = parsedFile,
-                    selectedFaceIndex = faceIndex,
-                    mappingConfig = mappingConfig,
-                    preflight = snapshot?.toPreflightCheckInput(),
-                )
-            }
-            val hasWghtAxis = parsedFile.faces.getOrNull(faceIndex)?.axes?.any { it.tag == "wght" } == true
-
-            Text(
-                text = "目标部署方式",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.onSurface,
+        val snapshot = statusSnapshot
+        val validation = remember(parsedFile, faceIndex, mappingConfig, snapshot) {
+            DeploymentPlanValidator.validate(
+                parsedFont = parsedFile,
+                selectedFaceIndex = faceIndex,
+                mappingConfig = mappingConfig,
+                preflight = snapshot?.toPreflightCheckInput(),
             )
-            Spacer(Modifier.height(4.dp))
+        }
+        val hasWghtAxis = parsedFile.faces.getOrNull(faceIndex)?.axes?.any { it.tag == "wght" } == true
+
+        LabelValueRow("所选字体", displayName)
+        LabelValueRow("应用方式", when {
+            validation.needsXmlOverlay -> "实验性粗细设置"
+            hasWghtAxis -> "跟随系统粗细滑块"
+            else -> "固定当前粗细"
+        })
+        if (validation.needsXmlOverlay) {
+            Text("实验性设置会使用系统配置副本，在 HyperOS 4 上可能无法改变粗细。", fontSize = 14.sp)
+        }
+        Spacer(Modifier.height(16.dp))
+        if (snapshot == null) {
+            if (statusLoading) {
+                Text("正在检查运行环境…", fontSize = 14.sp, color = colors.onSurfaceVariantSummary)
+                return@Column
+            }
             Text(
-                text = when {
-                    validation.needsXmlOverlay ->
-                        "实验性 · 同名覆盖 /product/fonts/MiSansVF.ttf + HyperOS XML 配置副本" +
-                            "（/system_ext/etc/hyper_fonts.xml、hyper_font_fallback.xml；" +
-                            "注意 HyperOS 4 实测该副本不改变 MiSansVF 渲染粗细）"
-                    hasWghtAxis ->
-                        "推荐 · 单文件同名覆盖 /product/fonts/MiSansVF.ttf" +
-                            "（保留 HyperOS 4 粗细滑块联动，零 XML 覆盖）"
-                    else ->
-                        "单文件同名覆盖 /product/fonts/MiSansVF.ttf（静态字体，锁定当前字重）"
-                },
-                fontSize = 12.sp,
-                color = colors.onSurfaceVariantSummary,
+                text = "环境检查未完成：${statusError ?: "请重新检查手机是否支持更换字体"}。检查需要 Root 权限，不会修改系统文件。",
+                fontSize = 14.sp,
+                color = colors.error,
             )
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
+            TextButton(
+                text = "重新检查",
+                onClick = onRefreshStatus, enabled = !statusLoading && !actionBusy,
+                modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
+            return@Column
+        }
 
-            if (snapshot == null) {
-                Text(
-                    text = "尚未读取模块发布环境，点击下方按钮执行只读安全检查（需 Root）。",
-                    fontSize = 13.sp,
-                    color = colors.onSurfaceVariantSummary,
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onRefreshStatus,
-                    enabled = !statusLoading && !actionBusy,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) {
-                    Text(if (statusLoading) "正在检查…" else "检查发布环境（需 Root）")
-                }
-            } else {
-                if (validation.blockers.isNotEmpty()) {
-                    Text(
-                        text = "阻断原因（须逐项解决后才能保存方案）：",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.error,
-                    )
-                    validation.blockers.forEach { blocker ->
-                        Spacer(Modifier.height(4.dp))
-                        Text("• $blocker", fontSize = 12.sp, color = colors.error)
+        val preflight = snapshot.preflight
+        val status = snapshot.status
+        val busy = statusLoading || actionBusy
+        val needsRecord = snapshot.rootGranted && snapshot.ctlExecutable && preflight != null &&
+            !preflight.themeOverride && !preflight.moduleDisabled &&
+            (status?.baseline == BaselineKind.ABSENT ||
+                preflight.configFingerprintStatus != ConfigFingerprintStatus.MATCH || !preflight.baselineXmlReady)
+        val reasons = buildList {
+            if (!snapshot.error.isNullOrBlank()) add(snapshot.error)
+            if (!parsedFile.deployability.deployable) add("这款字体只能预览，请在文件信息里查看原因")
+            if (parsedFile.containerType != FontContainerType.TTF) add("请使用 TTF 文件，修改扩展名无法转换字体格式")
+            if (faceIndex != 0 || parsedFile.faces.getOrNull(faceIndex) == null) add("请选择文件中的第一款字体")
+            if (validation.resolvedMapping == null) add("粗细设置无效，请在高级选项中恢复默认设置")
+            when {
+                !snapshot.rootGranted -> add("尚未授权 Root，请先在 SukiSU Ultra 中允许")
+                !snapshot.ctlExecutable -> add("请在 SukiSU Ultra 中安装或更新字体模块，然后重启手机")
+                preflight == null || status == null -> add("无法完成检查，请刷新或更新字体模块")
+                else -> {
+                    if (preflight.moduleDisabled || status.moduleDisabled) add("请在 SukiSU Ultra 中启用字体模块并重启")
+                    if (preflight.themeOverride) add("检测到正在使用主题字体，请先到主题壁纸恢复默认字体")
+                    if (!snapshot.vfsRuleStatus.isMountChannelReady) add("请在 Hybrid Mount 中为字体模块设置 VFS 模式")
+                    if (preflight.configFingerprintStatus == ConfigFingerprintStatus.CHANGED ||
+                        preflight.configFingerprintStatus == ConfigFingerprintStatus.UNKNOWN) {
+                        add("系统配置有变化或无法确认，请先重新记录系统状态")
                     }
-                    Spacer(Modifier.height(10.dp))
-                }
-
-                val preflight = snapshot.preflight
-                val needsBaselineRescan = snapshot.rootGranted &&
-                    snapshot.ctlExecutable &&
-                    preflight != null &&
-                    (snapshot.status?.baseline == BaselineKind.ABSENT ||
-                        preflight.configFingerprintStatus != ConfigFingerprintStatus.MATCH ||
-                        !preflight.baselineXmlReady)
-                if (needsBaselineRescan) {
-                    TextButton(
-                        text = "记录 / 复扫基线",
-                        enabled = !actionBusy,
-                        onClick = onRecordBaseline,
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                }
-
-                if (validation.warnings.isNotEmpty()) {
-                    Text("提示：", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.onSurface)
-                    validation.warnings.forEach { warning ->
-                        Spacer(Modifier.height(3.dp))
-                        Text("• $warning", fontSize = 12.sp, color = colors.onSurfaceVariantSummary)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
-
-                val canPublish = validation.canDeploy &&
-                    snapshot.rootGranted &&
-                    snapshot.ctlExecutable &&
-                    preflight != null &&
-                    !actionBusy
-                Button(
-                    onClick = { onPublish(parsedFile, fontFile, faceIndex, mappingConfig, snapshot) },
-                    enabled = canPublish,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) {
-                    Text(if (actionBusy) "正在暂存并校验…" else "保存字体方案（重启生效）")
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "方案经独立暂存与完整校验后写入待生效态，绝不自动重启；重启前可撤销。",
-                    fontSize = 12.sp,
-                    color = colors.onSurfaceVariantSummary,
-                )
-
-                if (snapshot.status?.hasPending == true) {
-                    Spacer(Modifier.height(8.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(
-                        text = "撤销待生效方案",
-                        enabled = !actionBusy,
-                        onClick = {
-                            confirmingReboot = false
-                            onCancelPending()
-                        },
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = { confirmingReboot = !confirmingReboot },
-                        enabled = !actionBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) {
-                        Text("立即重启使方案生效")
-                    }
-                    if (confirmingReboot && !actionBusy) {
-                        RebootConfirmBar(
-                            enabled = !actionBusy,
-                            onCancel = { confirmingReboot = false },
-                            onConfirm = {
-                                confirmingReboot = false
-                                onRebootDevice()
-                            },
-                        )
-                    }
+                    if (validation.needsXmlOverlay && !preflight.baselineXmlReady) add("缺少原始配置备份，请先重新记录系统状态")
+                    if (preflight.warnings.isNotEmpty() || status.warnings.isNotEmpty()) add("状态信息不完整，请刷新并查看技术诊断信息")
                 }
             }
-
-            if (actionFeedback != null) {
-                Spacer(Modifier.height(10.dp))
-                val accent = if (actionFeedbackIsError) colors.errorContainer else colors.primaryContainer
-                val onAccent = if (actionFeedbackIsError) colors.onErrorContainer else colors.onPrimaryContainer
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.defaultColors(accent, onAccent),
-                    insideMargin = PaddingValues(12.dp),
-                ) {
-                    Text(
-                        text = actionFeedback,
-                        fontSize = 13.sp,
-                        fontWeight = if (actionFeedbackIsError) FontWeight.Normal else FontWeight.Medium,
-                        color = onAccent,
-                    )
+            if (isEmpty() && !validation.canDeploy) add("方案未通过检查，请展开查看检查详情")
+        }
+        if (reasons.isNotEmpty()) {
+            NoticeBanner("暂时无法应用", reasons.joinToString("\n"), UiTone.ERROR)
+            if (snapshot.vfsRuleStatus.isCompatibilityFallback) {
+                Text("兼容模式会全局关闭隐藏，影响其他模块的 Root 隐藏，推荐改用 VFS 规则。", color = colors.error)
+            }
+            if (!validation.resolvedMapping?.warnings.isNullOrEmpty()) {
+                Text("部分粗细设置可能与预期不同，请查看检查详情。", color = colors.error)
+            }
+            if (validation.blockers.isNotEmpty() || validation.warnings.isNotEmpty()) {
+                var details by remember(snapshot) { mutableStateOf(false) }
+                TextButton(text = if (details) "收起检查详情" else "查看检查详情", onClick = { details = !details })
+                if (details) Text((validation.blockers + validation.warnings).joinToString("\n"), fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(text = if (statusLoading) "正在检查…" else "重新检查",
+                    enabled = !busy, onClick = onRefreshStatus, modifier = Modifier.weight(1f))
+                if (needsRecord) {
+                    TextButton(text = "重新记录系统状态", enabled = !busy,
+                        onClick = onRecordBaseline, modifier = Modifier.weight(1f))
                 }
             }
+            return@Column
+        }
+
+        if (status?.hasPending == true) {
+            Text(if (status.pending.isClear) "重启后将恢复系统默认字体" else "已有方案等待重启，取消后可保存其他方案")
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(text = "取消待生效", onClick = onCancelPending, modifier = Modifier.weight(1f),
+                    enabled = !busy && snapshot.rootGranted && snapshot.ctlExecutable)
+                TextButton(text = "立即重启", onClick = {
+                    onDismissSheet()
+                    onRequestReboot()
+                }, enabled = !busy && snapshot.readyForSwitch(), modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary())
+            }
+        } else {
+            Text("方案会单独保存，重启后生效，重启前可随时取消，绝不自动重启。", fontSize = 14.sp,
+                color = colors.onSurfaceVariantSummary)
+            Spacer(Modifier.height(12.dp))
+            TextButton(
+                text = if (actionBusy) "正在处理…" else "保存方案（重启后生效）",
+                onClick = { onPublish(parsedFile, fontFile, faceIndex, mappingConfig, snapshot) },
+                enabled = !busy && validation.canDeploy && snapshot.readyForSwitch(),
+                modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
         }
     }
 }
