@@ -2,7 +2,7 @@
 
 HyperFonts 是面向小米 17 Pro Max 的系统字体管理工具。用户可在 Android App 中导入字体、调整字重并预览，保存方案后重启手机，由 SukiSU Ultra 配合元模块加载自定义字体。
 
-**M0–M4 均已完成。** 已在小米 17 Pro Max / HyperOS 4 / Android 17 上完成真机闭环验证，当前客户端版本为 `v0.2.0`（`versionCode=2`），模块版本为 `v0.1.0`（`versionCode=4`）。
+**M0–M4 均已完成。** 已在小米 17 Pro Max / HyperOS 4 / Android 17 上完成真机闭环验证，当前客户端版本为 `v0.3.0`（`versionCode=3`），模块版本为 `v0.1.0`（`versionCode=4`）。
 
 ## 首版范围
 
@@ -21,7 +21,7 @@ HyperFonts 是面向小米 17 Pro Max 的系统字体管理工具。用户可在
 
 ## HyperOS 4 字重调节
 
-HyperOS 4 粗细滑块通过 `key_miui_font_weight_scale` 控制可变字体的 `wght` 轴。需要保留系统滑块联动时，使用含 `wght` 轴的可变 TTF 单文件覆盖；需要固定某个字重时，先用 `tools/font_inspector.py instantiate` 离线静态化，再单文件覆盖，并可复制与当前预览 `wght` 联动的命令。实验性 XML 映射默认折叠（HyperOS 4 实测仅改写 `stylevalue` 不改变实际渲染粗细）。主题管理器字体覆盖优先于 HyperFonts VFS，发布前需切回系统默认字体。
+HyperOS 4 粗细滑块通过 `key_miui_font_weight_scale` 控制可变字体的 `wght` 轴。需要保留系统滑块联动时，使用含 `wght` 轴的可变 TTF 单文件覆盖；需要固定目标字重时，可直接在预览页通过应用内置 HarfBuzz `hb-subset` 执行设备端静态化：无需 Root，在普通应用私有目录离线生成单字面静态字体，自动完成可变表与 `fvar` 残留、字符覆盖及可部署性强校验后去重导入字体库，并提供「打开该静态字体去部署」一键跳转。原 `tools/font_inspector.py instantiate` 开发机命令行保留为高级折叠项，另行复制命令手动静态化。实验性 XML 映射默认折叠（HyperOS 4 实测仅改写 `stylevalue` 不改变实际渲染粗细）。主题管理器字体覆盖优先于 HyperFonts VFS，发布前需切回系统默认字体。
 
 字体库以零 Root 非阻塞 SHA-256 高亮当前生效字体，区分「当前生效方案 / 系统当前字体 / 当前设备字体」；待生效态提供「稍后重启 / 立即重启（二次确认）」手动入口，绝不自动重启。
 

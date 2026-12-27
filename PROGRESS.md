@@ -12,6 +12,7 @@
 | M3 | 方案发布与恢复：独立暂存、完整校验、字重映射、重启生效与系统字体恢复 | 已完成 |
 | M4 | 稳定性验收：异常处理、配置指纹变化复扫、完整真机验证与发布准备 | 已完成 |
 | v0.2.0 | 客户端迭代：兼容通道识别、字重策略 UI 对齐 M4 实证、生效高亮与手动重启入口 | 已完成 |
+| v0.3.0 | 客户端迭代：设备端 HarfBuzz `hb-subset` 静态化引擎、强校验与去重导入闭环、预览页一键静态化与部署跳转 | 已完成（离线验收；待真机端到端静态化实测） |
 
 ## M0 已完成 · 仓库骨架与真机只读探测
 
@@ -84,6 +85,19 @@
 
 - **全量离线验收**：共 139 项单测全部通过（`probe/` 28、`tools/` 8、`module/` 26、`:app:testDebugUnitTest` 77，无失败/错误/跳过）；`:app:assembleDebug` 与 `:app:assembleRelease`（含 R8 混淆、资源压缩与 `lintVitalRelease`）构建通过。
 
+## v0.3.0 客户端迭代（已完成离线验收，待真机端到端静态化实测）
+
+客户端版本升级至 `v0.3.0`（`versionCode=3`），模块保持 `v0.1.0`（`versionCode=4`）未改动。本轮仅迭代客户端设备端静态化能力与引导，不变更发布契约与挂载策略。
+
+1. **Native 静态化引擎**：固定 NDK r28c（`28.2.13676358`）与 CMake `3.22.1`，Gradle 下载并校验固定 SHA-256 的 HarfBuzz `15.2.0` 源码后编译 `hb-subset`（`harfbuzz-subset.cc` amalgamation，仅 `arm64-v8a`，链接参数 `-Wl,-z,max-page-size=16384` / `common-page-size=16384` 满足 16KB 页对齐）；JNI 桥接 `com.hyper.fonts.instancer.NativeFontInstancer` 暴露 `nativeInstantiate` 与 `nativeHarfBuzzVersion`，`proguard-rules.pro` 保留 JNI 类与方法名。
+2. **设备端静态化强校验与去重导入闭环**：`com.hyper.fonts.instancer` 在普通应用私有目录离线生成单字面静态字体，无需 Root；对产物执行 SFNT 解析、单字面、无 `fvar` 等可变表残留、有效 `cmap`、混排样例覆盖与可部署性强校验，按原字体 + 固定轴坐标去重后导入字体库，并给出缺字告警。
+3. **预览页一键静态化与部署跳转 UI**：锁定目标字重路径改为应用内直接执行设备端静态化，提供「生成静态字体并加入字体库」与「打开该静态字体去部署」一键跳转；原 `tools/font_inspector.py instantiate` 开发机命令行保留为高级折叠项。
+
+- **全量离线验收**：共 155 项单测全部通过（`probe/` 28、`tools/` 8、`module/` 26、`:app:testDebugUnitTest` 93，无失败/错误/跳过）；`:app:assembleDebug` 与 `:app:assembleRelease`（含 R8 混淆、资源压缩与 `lintVitalRelease`）构建成功。
+  - Debug APK `45,390,271` B（`lib/arm64-v8a/libhyperfonts_instancer.so` `3,859,400` B）；Release APK `5,078,925` B（`lib/arm64-v8a/libhyperfonts_instancer.so` `2,514,216` B）；仅 `arm64-v8a` ABI，除客户端自身静态化 `.so` 外仅有 Compose 依赖 `libandroidx.graphics.path.so`（`9,952` B）。
+  - 对 Release APK 解出的 `libhyperfonts_instancer.so` 用 NDK `llvm-readelf -l` 复核：4 个 `LOAD` 段 `Align` 均为 `0x4000`（16KB）；`--dyn-syms` 中 `Java_com_hyper_fonts_instancer_NativeFontInstancer_nativeInstantiate` 与 `..._nativeHarfBuzzVersion` 导出完好；R8 `mapping.txt` 中 `com.hyper.fonts.instancer.NativeFontInstancer` 未改名，Release DEX 中两个 `native` 方法名与签名完好。
+- **真机状态**：**待真机端到端静态化实测**（设备端生成、导入、覆盖与重启生效尚未在小米 17 Pro Max 上验证）。
+
 ## 已完成决策
 
 - 包名 / Application ID / Namespace：`com.hyper.fonts`。
@@ -99,6 +113,8 @@
 - M4 元模块兼容：无 VFS 支持时可用 `overlay + disable_umount = true` 绕过 `kernel_umount`，但全局关闭 umount 隐藏会降低其他模块的 Root 隐蔽性；优先使用 `[rules.hyperfonts] default_mode = "vfs"`。
 - M4 字重与覆盖优先级：保留滑块联动用可变 TTF 单文件覆盖，锁定字重用离线 `instantiate` 静态化后单文件覆盖；主题管理器字体覆盖高于 VFS，需由 `preflight` 阻断发布。
 - v0.2.0 客户端交付：仅升级客户端至 `v0.2.0`（`versionCode=2`），模块仍为 `v0.1.0`（`versionCode=4`）；全量离线验收 139 项单测与 Debug/Release 构建全部通过，绝不自动重启。
+- v0.3.0 设备端静态化：固定 NDK r28c（`28.2.13676358`）、CMake `3.22.1` 与 SHA-256 校验的 HarfBuzz `15.2.0` `hb-subset`（仅 `arm64-v8a`、16KB 对齐），在普通应用私有目录离线静态化并强校验后去重导入，无需 Root；开发机 `tools/font_inspector.py instantiate` 保留为高级折叠项；模块仍为 `v0.1.0`（`versionCode=4`），绝不自动重启。
+- v0.3.0 验收边界：155 项全量离线单测与 Debug/Release 构建（含 `.so` 16KB 对齐与 JNI/R8 复核）全部通过；**待真机端到端静态化实测**，未宣称真机验收完成。
 
 ## 待办清单
 
@@ -130,3 +146,5 @@
 - [x] M4 稳定性验证：配置指纹变化复扫（OTA 模拟）、暂存异常注入，以及非 VFS 元模块绕过 `kernel_umount` 的兼容性。
 - [x] M4 发布准备：同步 `module.prop` 版本号与 `README.md` 项目状态，并完成最终发布检查。
 - [x] v0.2.0 客户端迭代与全量离线验收：客户端升级 `v0.2.0`（`versionCode=2`），兼容通道/只读状态识别、字重策略 UI 对齐 M4 实证、字体库生效高亮与二次确认手动重启入口；139 项离线单测（`probe/` 28 + `tools/` 8 + `module/` 26 + `:app:testDebugUnitTest` 77）及 Debug/Release 构建全部通过。
+- [x] v0.3.0 客户端迭代与全量离线验收：客户端升级 `v0.3.0`（`versionCode=3`），设备端 HarfBuzz `hb-subset` 静态化引擎、强校验与去重导入闭环、预览页一键静态化与部署跳转 UI；155 项离线单测（`probe/` 28 + `tools/` 8 + `module/` 26 + `:app:testDebugUnitTest` 93）及 Debug/Release 构建（含 `.so` 16KB 对齐与 JNI/R8 复核）全部通过。
+- [ ] v0.3.0 真机端到端静态化实测：在小米 17 Pro Max 上验证设备端静态化生成、强校验导入、一键跳转部署与重启生效（当前未完成，不得提前宣称真机验收）。
