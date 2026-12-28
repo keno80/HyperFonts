@@ -1,18 +1,23 @@
 package com.hyper.fonts.ui
 
 import android.graphics.Typeface
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,10 +41,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -235,6 +241,18 @@ fun FontLibraryScreen(
     )
 }
 
+private fun badgeText(badge: LibraryFontBadge): String = when (badge) {
+    LibraryFontBadge.ACTIVE_SCHEME -> "正在使用"
+    LibraryFontBadge.SYSTEM_CURRENT_FONT -> "系统当前"
+    LibraryFontBadge.CURRENT_DEVICE_FONT -> "当前设备"
+}
+
+private fun deployabilityToneForCard(status: DeployabilityStatus): UiTone = when (status) {
+    DeployabilityStatus.READY -> UiTone.NEUTRAL
+    DeployabilityStatus.PREVIEW_ONLY -> UiTone.WARNING
+    DeployabilityStatus.INVALID -> UiTone.ERROR
+}
+
 @Composable
 private fun FontLibraryCard(
     record: ImportedFontRecord,
@@ -244,56 +262,110 @@ private fun FontLibraryCard(
     onDeleteClick: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    Card(modifier = Modifier.sectionCard(), insideMargin = PaddingValues(16.dp)) {
-        Row(
+    val active = badge == LibraryFontBadge.ACTIVE_SCHEME
+    val accent = if (isSystemInDarkTheme()) Color(0xFF6BD89A) else Color(0xFF1B8A4B)
+    val cardModifier = Modifier
+        .sectionCard()
+        .then(if (active) Modifier.border(1.2.dp, accent, RoundedCornerShape(16.dp)) else Modifier)
+    Card(
+        modifier = cardModifier,
+        cornerRadius = 16.dp,
+        insideMargin = PaddingValues(0.dp),
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick),
-            verticalAlignment = Alignment.CenterVertically,
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Text(
-                text = displayNameOf(record),
-                modifier = Modifier.weight(1f),
-                fontFamily = fontFamily,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(8.dp))
-            if (badge != null) {
-                StatusPill(if (badge == LibraryFontBadge.ACTIVE_SCHEME) "正在使用" else "系统当前", badgeTone(badge))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = displayNameOf(record),
+                    modifier = Modifier.weight(1f),
+                    fontFamily = fontFamily,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (badge != null) {
+                    Spacer(Modifier.width(6.dp))
+                    StatusPill(badgeText(badge), badgeTone(badge))
+                }
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                    onClick = onDeleteClick,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        MiuixIcons.Delete,
+                        contentDescription = "删除字体",
+                        modifier = Modifier.size(18.dp),
+                        tint = colors.onSurfaceVariantSummary,
+                    )
+                }
             }
-            Spacer(Modifier.width(6.dp))
-            StatusPill(deployabilityLabel(record.deployabilityStatus), deployabilityTone(record.deployabilityStatus))
-        }
 
-        Spacer(Modifier.height(8.dp))
-        GlyphStage(
-            text = "今天 09:41 · HyperFonts 你好世界 85%",
-            fontFamily = fontFamily,
-            fontSizeSp = 15f,
-            modifier = Modifier.clickable(onClick = onClick),
-        )
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = colors.surface,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Text(
+                        text = "我饿了，果然聪明可爱和漂亮都不能当饭吃。",
+                        fontFamily = fontFamily,
+                        fontSize = 19.sp,
+                        lineHeight = 26.sp,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Never mind, I'll find someone like you · 0123456789",
+                        modifier = Modifier.padding(top = 4.dp),
+                        fontFamily = fontFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = colors.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
 
-        Spacer(Modifier.height(8.dp))
-        HorizontalDivider()
-        Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "${record.containerType.name} · ${PreviewMath.formatFileSize(record.fileSizeBytes)} · ${record.originalDisplayName}",
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(onClick = onClick),
-                fontFamily = fontFamily,
-                fontSize = 11.sp,
-                color = colors.onSurfaceVariantSummary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            IconButton(onClick = onDeleteClick) {
-                Icon(MiuixIcons.Delete, contentDescription = "删除字体", tint = colors.onSurfaceVariantSummary)
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val displayName = displayNameOf(record)
+                Text(
+                    text = buildString {
+                        append(record.containerType.name)
+                        append(" · ")
+                        append(PreviewMath.formatFileSize(record.fileSizeBytes))
+                        if (record.originalDisplayName != displayName) {
+                            append(" · ")
+                            append(record.originalDisplayName)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.width(8.dp))
+                StatusPill(
+                    text = deployabilityLabel(record.deployabilityStatus),
+                    tone = deployabilityToneForCard(record.deployabilityStatus),
+                )
             }
         }
     }
