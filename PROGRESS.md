@@ -113,6 +113,18 @@
   - 对 Release APK 解出的 `.so` 用 NDK `llvm-readelf -l` 复核：4 个 `LOAD` 段 `Align` 均为 `0x4000`（16KB）；`--dyn-syms` 中 `Java_com_hyper_fonts_instancer_NativeFontInstancer_nativeInstantiate` 与 `..._nativeHarfBuzzVersion` 导出完好；R8 `mapping.txt` 中 `com.hyper.fonts.instancer.NativeFontInstancer` 未改名。
 - **真机状态**：本轮 UI 与 ZIP 导入仅完成离线验收；`v0.3.0` 设备端 `hb-subset` 静态化仍待真机端到端实测。
 
+## 本轮客户端 UI 三项重构增量（客户端源码仍为 v0.3.0，模块仍为 v0.1.0）
+
+客户端源码仍为 `v0.3.0`（`versionCode=3`），模块保持 `v0.1.0`（`versionCode=4`）未改动；本轮仅迭代客户端界面呈现与交互，不变更发布契约、挂载策略与自动重启红线。
+
+1. **模块状态页类 SukiSU 布局重构**（`7c3490e`）：顶部语义色 Hero 状态卡搭配右下角半裁剪状态圆圈图标；图标 + 双行信息流卡片；顶栏新增带二次确认的重启入口，绝不自动重启。
+2. **字体详情页六分区综合预览样张**（`71120fb`）：接入中文 / 英文 / 韩文 / Emoji 表情 / 颜文字 / 数字&符号六分区，并取消预览样张截断限制。
+3. **字体库卡片重构**（`fa92872`）：整卡统一点击，激活态语义边框与三态徽章，双行中英数展示舞台与去分割线紧凑元数据行。
+
+- **全量离线验收（实际运行结果）**：共执行 170 项单测，169 项通过、1 项失败（`probe/` 28 项通过、`tools/` 8 项通过、`module/` 26 项中 25 项通过、`:app:testDebugUnitTest` 108 项通过，0 错误、0 跳过）。失败项为 `module/test_module.py` 的 `test_template_files_use_lf`：当前 Windows 检出启用 `core.autocrlf=true`，将仓库中以 LF 存储的 `module/template/bin/hyperfonts-ctl` 检出为 CRLF，触发 `CRLF/CR in template/bin/hyperfonts-ctl` 断言；`git ls-files --eol` 核实为 `i/lf w/crlf`，工作区无业务代码改动，属于检出环境行尾转换问题，非本轮 UI 变更引入。按约束未改动业务代码或 Git 配置。
+- **构建验收**：`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease` 成功（含 R8 混淆、资源压缩与 `lintVitalRelease`）；`app/build/outputs/apk/debug/app-debug.apk` `45,619,855` B；`app/build/outputs/apk/release/app-release-unsigned.apk` `5,390,369` B。
+- **真机状态**：**仍待小米 17 Pro Max 实机验收**（本轮三项 UI 重构与 `v0.3.0` 设备端 `hb-subset` 静态化均未完成真机验证，不得提前宣称真机验收完成）。
+
 ## 已完成决策
 
 - 包名 / Application ID / Namespace：`com.hyper.fonts`。
