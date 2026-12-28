@@ -67,14 +67,56 @@ import top.yukonga.miuix.kmp.icon.extended.Reset
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowBottomSheet
 
-private val PREVIEW_SCENARIOS = listOf(
-    "系统界面" to "今天 09:41 · HyperFonts 你好世界 85%\n设置 · 显示与亮度 · 字体粗细 50 默认\nWLAN 已连接 · 5G · 通知 3 条",
-    "长文" to "清晨，窗外的街道渐渐热闹起来。阳光穿过树梢，落在摊开的书页上。我端起一杯热茶，慢慢读完昨天没读完的故事。",
-    "数字时钟" to "09:41\n2026 / 12 / 27 星期日\n0123456789 · 85% · 5G",
-    "生僻字" to "𠮷 𪚥 𠀀 龘 靐 齉 麤\nCJK 扩展 A / B · 生僻字覆盖诊断",
+private data class PreviewSpecimenSection(val header: String, val body: String)
+
+private val PREVIEW_SPECIMEN_SECTIONS = listOf(
+    PreviewSpecimenSection(
+        header = "— 🧀🍉 中文 🍭🧁 —",
+        body = """
+            我饿了，果然聪明可爱和漂亮都不能当饭吃。
+            我饿了，果然聪明可爱和漂亮都不能当饭吃。
+            我饿了，果然聪明可爱和漂亮都不能当饭吃。
+            我饿了，果然聪明可爱和漂亮都不能当饭吃。
+            我饿了，果然聪明可爱和漂亮都不能当饭吃。
+            我饿了，果然聪明可爱和漂亮都不能当饭吃。
+        """.trimIndent(),
+    ),
+    PreviewSpecimenSection(
+        header = "— 🍗🥗 英文 🍔🍠 —",
+        body = """
+            Never mind, I'll find someone like you.
+            I wish nothing but the best,for you too.
+            Never mind, I'll find someone like you.
+            I wish nothing but the best,for you too.
+            Never mind, I'll find someone like you.
+            I wish nothing but the best,for you too.
+            You will still be your favorite lover.
+        """.trimIndent(),
+    ),
+    PreviewSpecimenSection(
+        header = "— 🍜🌯 韩文 🥪🍒 —",
+        body = "“내가 그에게 비고가 달인데 나중에 그가 왜 그러냐고 묻자, 나는 해저월이 천상월이기 때문이라고 웃었다.그는 알아듣지 못했다는 것을 표시하고 나도 설명을 하지 않았다.”해저월은 하늘의 달이고 눈앞에 있는 사람은 속사람”이다.",
+    ),
+    PreviewSpecimenSection(
+        header = "— 🍨🍫 Emoji 表情 🥜🍯 —",
+        body = "🥰🥳🤩🧜🏻‍♀️🧜🏻‍♂️🧚🏻‍♀️🧚🏻‍♂️🐰🦄🐬🐳🐋🦌🦢🎂🍻🍶🚑🚒🚓🛵🎠🔮🔭🛁🛏️🧸🎈🎏🎀🎊🎉🎎🏮💖💕",
+    ),
+    PreviewSpecimenSection(
+        header = "— ☕🥧 颜文字 🥮🧋 —",
+        body = """
+            (*^ω^*)  ٩(๑•̀.₃•́๑)۶  ٩(•̀o•́)۶  ▽(•̀o•́)▽♡  ε=(•́ω•̀)=з
+            [°ᴥ°]  ʕ•̫͡•ʕ•̫͡•ʔ  •̀.̫•́✧  ฅ՞•ﻌ•՞ฅ♡
+        """.trimIndent(),
+    ),
+    PreviewSpecimenSection(
+        header = "— 🍿🍥 数字&符号 🍛🍕 —",
+        body = "1234567890 ，。？！：、…… 〔〕[]「」@/&%#$^*",
+    ),
 )
+private val PREVIEW_MODES = listOf("综合样张", "生僻字")
+private const val RARE_CHARS_PREVIEW_TEXT = "𠮷 𪚥 𠀀 龘 靐 齉 麤\nCJK 扩展 A / B · 生僻字覆盖诊断"
 private val DETAIL_TABS = listOf("粗细调节", "字符覆盖", "文件信息")
-private const val DEFAULT_PREVIEW_SIZE = 22f
+private const val DEFAULT_PREVIEW_SIZE = 15f
 
 @Composable
 fun FontPreviewScreen(
@@ -177,7 +219,6 @@ fun FontPreviewScreen(
     }
 
     val parsedFile = parsed
-    val previewText = if (editCustom) customText else PREVIEW_SCENARIOS[scenarioIndex].second
 
     Column(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -247,7 +288,7 @@ fun FontPreviewScreen(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        PREVIEW_SCENARIOS.forEachIndexed { index, (label, _) ->
+                        PREVIEW_MODES.forEachIndexed { index, label ->
                             val selected = !editCustom && scenarioIndex == index
                             TextButton(
                                 text = label,
@@ -269,16 +310,41 @@ fun FontPreviewScreen(
                         color = colors.surface,
                         shape = RoundedCornerShape(14.dp),
                     ) {
-                        Text(
-                            text = previewText,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
-                            fontFamily = previewFontFamily,
-                            fontSize = fontSizeSp.sp,
-                            lineHeight = (fontSizeSp * 1.4f).sp,
-                            color = colors.onSurface,
-                            maxLines = 6,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        if (!editCustom && scenarioIndex == 0) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                PREVIEW_SPECIMEN_SECTIONS.forEach { section ->
+                                    Column {
+                                        Text(
+                                            text = section.header,
+                                            fontFamily = previewFontFamily,
+                                            fontSize = (fontSizeSp * 0.92f).coerceIn(12f, 24f).sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.onSurfaceVariantSummary,
+                                        )
+                                        Text(
+                                            text = section.body,
+                                            modifier = Modifier.padding(top = 6.dp),
+                                            fontFamily = previewFontFamily,
+                                            fontSize = fontSizeSp.sp,
+                                            lineHeight = (fontSizeSp * 1.55f).sp,
+                                            color = colors.onSurface,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = if (editCustom) customText else RARE_CHARS_PREVIEW_TEXT,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                fontFamily = previewFontFamily,
+                                fontSize = fontSizeSp.sp,
+                                lineHeight = (fontSizeSp * 1.45f).sp,
+                                color = colors.onSurface,
+                            )
+                        }
                     }
                     if (typefaceError != null) {
                         Spacer(Modifier.height(6.dp))
@@ -321,8 +387,8 @@ fun FontPreviewScreen(
                             value = fontSizeSp,
                             onValueChange = { fontSizeSp = it },
                             modifier = Modifier.weight(1f),
-                            valueRange = 12f..48f,
-                            steps = 36,
+                            valueRange = 12f..36f,
+                            steps = 24,
                         )
                         IconButton(onClick = { fontSizeSp = DEFAULT_PREVIEW_SIZE }) {
                             Icon(MiuixIcons.Reset, contentDescription = "重置字号")
