@@ -1,5 +1,6 @@
 package com.hyper.fonts.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,12 +8,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -224,6 +232,43 @@ internal fun MiuixConfirmDialog(
                 colors = ButtonDefaults.textButtonColorsPrimary(),
             )
         }
+    }
+}
+
+/** Linear power icon matching Miuix outlined icon strokes; Miuix 0.9.4 has no power glyph. */
+@Composable
+internal fun PowerIcon(
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    tint: Color = MiuixTheme.colorScheme.onSurface,
+) {
+    Canvas(
+        modifier = modifier
+            .size(24.dp)
+            .semantics(mergeDescendants = true) {
+                if (contentDescription != null) this.contentDescription = contentDescription
+            },
+    ) {
+        val stroke = 2.dp.toPx()
+        val radius = size.minDimension / 2f - stroke / 2f - 1.dp.toPx()
+        val cx = size.width / 2f
+        val cy = size.height / 2f + radius * 0.14f
+        drawArc(
+            color = tint,
+            startAngle = -50f,
+            sweepAngle = 280f,
+            useCenter = false,
+            topLeft = Offset(cx - radius, cy - radius),
+            size = Size(radius * 2f, radius * 2f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+        drawLine(
+            color = tint,
+            start = Offset(cx, cy - radius * 1.05f),
+            end = Offset(cx, cy - radius * 0.12f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
     }
 }
 

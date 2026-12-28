@@ -446,6 +446,14 @@ fun HyperFontsApp() {
                             IconButton(onClick = { refreshStatus() }) {
                                 Icon(MiuixIcons.Refresh, contentDescription = "刷新模块状态")
                             }
+                            val canReboot = statusSnapshot?.rootGranted == true && !actionBusy
+                            IconButton(onClick = requestReboot, enabled = canReboot) {
+                                PowerIcon(
+                                    contentDescription = "重启手机",
+                                    tint = if (canReboot) colors.onSurface
+                                    else colors.onSurfaceVariantSummary.copy(alpha = 0.4f),
+                                )
+                            }
                         },
                     )
                 }
