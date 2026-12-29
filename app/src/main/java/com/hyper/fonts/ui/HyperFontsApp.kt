@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -110,11 +111,33 @@ fun HyperFontsApp() {
         fonts = withContext(Dispatchers.IO) { repository.store.listFonts() }
     }
 
-    suspend fun loadStatusSnapshot() {
+    suspend fun loadStatusSnapshot(autoVerifyBootPromoted: Boolean = false) {
         val result = runCatching {
             withContext(Dispatchers.IO) { ctlClient.queryDeviceStatus() }
         }
-        val snapshot = result.getOrNull()
+        var snapshot = result.getOrNull()
+        if (autoVerifyBootPromoted &&
+            snapshot != null &&
+            snapshot.rootGranted &&
+            snapshot.ctlExecutable &&
+            snapshot.status?.hasBootPromoted == true &&
+            snapshot.status.pending.isNone
+        ) {
+            val verifyResult = runCatching {
+                withContext(Dispatchers.IO) { publisher.verifyAfterReboot() }
+            }.getOrNull()
+            if (verifyResult != null) {
+                lastVerifyResult = verifyResult
+                if (verifyResult.verified) {
+                    val refreshed = runCatching {
+                        withContext(Dispatchers.IO) { ctlClient.queryDeviceStatus() }
+                    }.getOrNull()
+                    if (refreshed != null) {
+                        snapshot = refreshed
+                    }
+                }
+            }
+        }
         statusSnapshot = snapshot
         statusError = result.exceptionOrNull()?.message ?: snapshot?.error
     }
@@ -124,7 +147,7 @@ fun HyperFontsApp() {
         statusLoading = true
         statusError = null
         scope.launch {
-            loadStatusSnapshot()
+            loadStatusSnapshot(autoVerifyBootPromoted = true)
             statusLoading = false
         }
     }
@@ -531,7 +554,8 @@ fun HyperFontsApp() {
                         },
                         currentDeviceFontSha256 = currentDeviceFontSha256,
                         activeReleaseId = statusSnapshot?.status?.activeReleaseId,
-                        modifier = Modifier.padding(innerPadding),
+                        contentPadding = innerPadding,
+                        modifier = Modifier.fillMaxSize(),
                     )
                     MainTab.MODULE_STATUS -> ModuleStatusScreen(
                         snapshot = statusSnapshot,
@@ -547,7 +571,8 @@ fun HyperFontsApp() {
                         onVerifyAfterReboot = ::onVerifyAfterReboot,
                         onRollbackToEmpty = ::onRollbackToEmpty,
                         onRollbackToLastVerified = ::onRollbackToLastVerified,
-                        modifier = Modifier.padding(innerPadding),
+                        contentPadding = innerPadding,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }

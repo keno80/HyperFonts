@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -54,6 +55,8 @@ import com.hyper.fonts.scheme.RebootVerifyResult
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -66,15 +69,14 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Backup
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.File
-import top.yukonga.miuix.kmp.icon.extended.Layers
 import top.yukonga.miuix.kmp.icon.extended.Lock
 import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.icon.extended.Report
 import top.yukonga.miuix.kmp.icon.extended.Settings
-import top.yukonga.miuix.kmp.icon.extended.Theme
 import top.yukonga.miuix.kmp.icon.extended.Update
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.window.WindowBottomSheet
 
 private enum class RollbackConfirmation { EMPTY, LAST_VERIFIED }
@@ -111,9 +113,9 @@ fun ModuleStatusScreen(
     onVerifyAfterReboot: () -> Unit,
     onRollbackToEmpty: () -> Unit,
     onRollbackToLastVerified: () -> Unit,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
     modifier: Modifier = Modifier,
 ) {
-    val colors = MiuixTheme.colorScheme
     var confirmingRollback by remember { mutableStateOf<RollbackConfirmation?>(null) }
     var sheet by remember { mutableStateOf<String?>(null) }
     val status = snapshot?.status?.takeIf { snapshot.rootGranted }
@@ -124,32 +126,62 @@ fun ModuleStatusScreen(
     val health = healthStateOf(snapshot, loading)
     val pending = status?.hasPending == true
     val ready = snapshot?.readyForSwitch() == true
+    val showActions = !loading && (pending || !ready || status?.hasBootPromoted == true)
 
     LazyColumn(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(vertical = 12.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .overScrollVertical(),
+        contentPadding = PaddingValues(
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 12.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            HeroStatusCard(
-                health = health,
-                showActions = !loading && (pending || !ready || status?.hasBootPromoted == true),
-                pending = pending,
-                ready = ready,
-                enabled = enabled,
-                busy = busy,
-                onCancelPending = onCancelPending,
-                onRefreshStatus = onRefreshStatus,
-                onRequestReboot = onRequestReboot,
-                onVerifyAfterReboot = onVerifyAfterReboot,
-            )
+            HeroStatusCard(health = health)
+        }
+        if (showActions) {
+            item {
+                Row(
+                    modifier = Modifier.sectionCard(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (pending) {
+                        TextButton(
+                            text = "取消待生效",
+                            enabled = enabled,
+                            modifier = Modifier.weight(1f),
+                            onClick = onCancelPending,
+                        )
+                    }
+                    TextButton(
+                        text = when {
+                            !ready -> "刷新状态"
+                            pending -> "立即重启"
+                            else -> "立即核验"
+                        },
+                        onClick = when {
+                            !ready -> onRefreshStatus
+                            pending -> onRequestReboot
+                            else -> onVerifyAfterReboot
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        enabled = !busy,
+                    )
+                }
+            }
         }
         item {
-            ModuleInfoCard(
+            ModuleRuntimeCard(
                 snapshot = snapshot,
                 actionError = actionError,
                 onOpenDiagnostics = { sheet = "技术诊断信息" },
             )
+        }
+        item {
+            SchemeBackupCheckCard(snapshot = snapshot)
         }
         item { SmallTitle(text = "常用操作") }
         item {
@@ -176,7 +208,6 @@ fun ModuleStatusScreen(
                 ArrowPreference(title = "安全与恢复说明", onClick = { sheet = "安全与恢复说明" })
             }
         }
-        item { Spacer(Modifier.height(24.dp)) }
     }
 
     MiuixConfirmDialog(
@@ -235,159 +266,117 @@ fun ModuleStatusScreen(
 private fun heroPalette(kind: HeroKind): HeroPalette {
     val colors = MiuixTheme.colorScheme
     val dark = isSystemInDarkTheme()
+    val subtitleColor = colors.onSurface.copy(alpha = if (dark) 0.82f else 0.78f)
     return when (kind) {
         HeroKind.LOADING -> HeroPalette(
-            container = colors.secondaryContainer,
+            container = colors.surfaceContainerHigh,
             content = colors.onSurface,
             subtitle = colors.onSurfaceVariantSummary,
             accent = colors.onSurfaceVariantSummary,
         )
         HeroKind.READY -> HeroPalette(
-            container = if (dark) Color(0xFF1A3324) else Color(0xFFE6F6EA),
-            content = if (dark) Color(0xFFD8F3E0) else Color(0xFF123E24),
-            subtitle = if (dark) Color(0xFFA9D8B8) else Color(0xFF2E6643),
-            accent = if (dark) Color(0xFF6BD89A) else Color(0xFF1B8A4B),
+            container = if (dark) Color(0xFF1A3324) else Color(0xFFE7F7EB),
+            content = colors.onSurface,
+            subtitle = subtitleColor,
+            accent = if (dark) Color(0xFF4CAF60) else Color(0xFF5DC96E),
         )
         HeroKind.COMPAT, HeroKind.WARNING -> HeroPalette(
             container = if (dark) Color(0xFF3A2A14) else Color(0xFFFFF3E0),
-            content = if (dark) Color(0xFFFFE4BC) else Color(0xFF5C3A0E),
-            subtitle = if (dark) Color(0xFFE5C593) else Color(0xFF855B24),
-            accent = if (dark) Color(0xFFFFB74D) else Color(0xFFD97706),
+            content = colors.onSurface,
+            subtitle = subtitleColor,
+            accent = if (dark) Color(0xFFFFB74D) else Color(0xFFFFA726),
         )
         HeroKind.PENDING, HeroKind.VERIFY -> HeroPalette(
-            container = colors.primaryContainer,
-            content = colors.onPrimaryContainer,
-            subtitle = colors.onPrimaryContainer,
-            accent = colors.onPrimaryContainer,
+            container = if (dark) Color(0xFF1B2B44) else Color(0xFFEAF2FF),
+            content = colors.onSurface,
+            subtitle = subtitleColor,
+            accent = if (dark) Color(0xFF6BA6FF) else Color(0xFF5A9BFF),
         )
         HeroKind.ERROR -> HeroPalette(
             container = if (dark) Color(0xFF3B1B1B) else Color(0xFFFDECEC),
-            content = if (dark) Color(0xFFFFD5D5) else Color(0xFF6A1B1B),
-            subtitle = if (dark) Color(0xFFE8B3B3) else Color(0xFF9A3A3A),
-            accent = if (dark) Color(0xFFFF8A80) else Color(0xFFC62828),
+            content = colors.onSurface,
+            subtitle = subtitleColor,
+            accent = if (dark) Color(0xFFFF8A80) else Color(0xFFEF5350),
         )
     }
 }
 
 @Composable
-private fun HeroStatusCard(
-    health: HealthState,
-    showActions: Boolean,
-    pending: Boolean,
-    ready: Boolean,
-    enabled: Boolean,
-    busy: Boolean,
-    onCancelPending: () -> Unit,
-    onRefreshStatus: () -> Unit,
-    onRequestReboot: () -> Unit,
-    onVerifyAfterReboot: () -> Unit,
-) {
+private fun HeroStatusCard(health: HealthState) {
     val palette = heroPalette(health.kind)
     Card(
         modifier = Modifier.sectionCard(),
-        cornerRadius = 16.dp,
+        cornerRadius = CardDefaults.CornerRadius,
         insideMargin = PaddingValues(0.dp),
         colors = CardDefaults.defaultColors(color = palette.container, contentColor = palette.content),
     ) {
-        Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().clipToBounds()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(
-                        start = 18.dp,
-                        end = 72.dp,
-                        top = 18.dp,
-                        bottom = if (showActions) 14.dp else 18.dp,
-                    ),
-                ) {
-                    Text(
-                        text = health.title,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.content,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = health.description,
-                        modifier = Modifier.padding(top = 6.dp),
-                        fontSize = 13.sp,
-                        color = palette.subtitle,
-                    )
-                    Text(
-                        text = health.tag,
-                        modifier = Modifier.padding(top = 12.dp),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.accent,
-                    )
-                }
-                HeroStatusGlyph(
-                    kind = health.kind,
-                    accent = palette.accent,
-                    modifier = Modifier.align(Alignment.BottomEnd)
-                        .offset(x = 16.dp, y = 20.dp)
-                        .size(96.dp),
+        Box(Modifier.fillMaxWidth().clipToBounds()) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(start = 20.dp, end = 92.dp, top = 18.dp, bottom = 18.dp),
+            ) {
+                Text(
+                    text = health.title,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.content,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = health.description,
+                    modifier = Modifier.padding(top = 4.dp),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.subtitle,
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = health.tag,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.content,
                 )
             }
-            if (showActions) {
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (pending) {
-                        TextButton(text = "取消待生效", enabled = enabled,
-                            modifier = Modifier.weight(1f), onClick = onCancelPending)
-                    }
-                    TextButton(
-                        text = when {
-                            !ready -> "刷新状态"
-                            pending -> "立即重启"
-                            else -> "立即核验"
-                        },
-                        onClick = when {
-                            !ready -> onRefreshStatus
-                            pending -> onRequestReboot
-                            else -> onVerifyAfterReboot
-                        },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                        enabled = !busy,
-                    )
-                }
-            }
+            HeroStatusGlyph(
+                kind = health.kind,
+                accent = palette.accent,
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .offset(x = 18.dp, y = 22.dp)
+                    .size(112.dp),
+            )
         }
     }
 }
 
-/** Half-cropped outlined status circle echoing the SukiSU home hero icon. */
+/** Half-cropped bold outlined status circle matching the SukiSU home hero icon. */
 @Composable
 private fun HeroStatusGlyph(kind: HeroKind, accent: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val stroke = 4.dp.toPx()
+        val stroke = 7.dp.toPx()
         val radius = size.minDimension / 2f - stroke / 2f - 2.dp.toPx()
         val center = Offset(size.width / 2f, size.height / 2f)
         drawCircle(color = accent, radius = radius, style = Stroke(width = stroke))
-        val inner = radius * 0.48f
+        val inner = radius * 0.46f
         when (kind) {
             HeroKind.READY -> {
                 drawLine(
                     color = accent,
-                    start = Offset(center.x - inner * 0.85f, center.y + inner * 0.05f),
-                    end = Offset(center.x - inner * 0.18f, center.y + inner * 0.7f),
+                    start = Offset(center.x - inner * 0.82f, center.y + inner * 0.06f),
+                    end = Offset(center.x - inner * 0.16f, center.y + inner * 0.68f),
                     strokeWidth = stroke,
                     cap = StrokeCap.Round,
                 )
                 drawLine(
                     color = accent,
-                    start = Offset(center.x - inner * 0.18f, center.y + inner * 0.7f),
-                    end = Offset(center.x + inner * 0.9f, center.y - inner * 0.65f),
+                    start = Offset(center.x - inner * 0.16f, center.y + inner * 0.68f),
+                    end = Offset(center.x + inner * 0.88f, center.y - inner * 0.62f),
                     strokeWidth = stroke,
                     cap = StrokeCap.Round,
                 )
             }
             HeroKind.ERROR -> {
-                val d = inner * 0.65f
+                val d = inner * 0.62f
                 drawLine(
                     color = accent,
                     start = Offset(center.x - d, center.y - d),
@@ -417,41 +406,82 @@ private fun HeroStatusGlyph(kind: HeroKind, accent: Color, modifier: Modifier = 
             HeroKind.COMPAT, HeroKind.PENDING, HeroKind.VERIFY, HeroKind.WARNING -> {
                 drawLine(
                     color = accent,
-                    start = Offset(center.x, center.y - inner * 0.75f),
-                    end = Offset(center.x, center.y + inner * 0.2f),
+                    start = Offset(center.x, center.y - inner * 0.72f),
+                    end = Offset(center.x, center.y + inner * 0.18f),
                     strokeWidth = stroke,
                     cap = StrokeCap.Round,
                 )
-                drawCircle(color = accent, radius = stroke / 2f,
-                    center = Offset(center.x, center.y + inner * 0.75f))
+                drawCircle(
+                    color = accent,
+                    radius = stroke / 2f,
+                    center = Offset(center.x, center.y + inner * 0.72f),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ModuleInfoCard(
+private fun ModuleRuntimeCard(
     snapshot: DeviceModuleSnapshot?,
     actionError: String?,
     onOpenDiagnostics: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
     val status = snapshot?.status?.takeIf { snapshot.rootGranted }
+    val moduleLabel = snapshot?.moduleLabel() ?: "未获取"
+    val rootValue = when (snapshot?.rootGranted) {
+        true -> "已授权"
+        false -> "未授权"
+        null -> "未获取"
+    }
+
+    Card(
+        modifier = Modifier.sectionCard(),
+        cornerRadius = CardDefaults.CornerRadius,
+        insideMargin = PaddingValues(vertical = 6.dp),
+    ) {
+        if (status?.hasError == true || actionError != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.errorContainer)
+                    .clickable(onClick = onOpenDiagnostics)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    MiuixIcons.Report,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = colors.onErrorContainer,
+                )
+                Column(modifier = Modifier.padding(start = 10.dp)) {
+                    Text(
+                        "上次操作出现问题",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.onErrorContainer,
+                    )
+                    Text("点击查看技术诊断信息", fontSize = 12.sp, color = colors.onErrorContainer)
+                }
+            }
+        }
+        InfoRow(
+            MiuixIcons.File, "字体模块", moduleLabel,
+            highlight = moduleLabel in setOf("未安装", "已禁用", "无法使用"),
+        )
+        InfoRow(MiuixIcons.Lock, "Root 权限", rootValue, highlight = rootValue == "未授权")
+    }
+}
+
+@Composable
+private fun SchemeBackupCheckCard(snapshot: DeviceModuleSnapshot?) {
+    val status = snapshot?.status?.takeIf { snapshot.rootGranted }
     val preflight = snapshot?.preflight
     val last = status?.lastVerifiedReleaseId
     val hasLast = !last.isNullOrBlank() && last != "none"
-    val activeScheme = when {
-        status == null -> "未获取"
-        preflight?.warnings?.any { "theme_override" in it } == true -> "无法判断"
-        preflight?.themeOverride == true -> "主题字体"
-        status.warnings.isNotEmpty() || status.activeReleaseId.isBlank() -> "无法判断"
-        status.hasBootPromoted && status.bootPromoted.isClear -> "系统默认字体（待核验）"
-        status.hasBootPromoted -> "自定义字体方案（待核验）"
-        status.activeReleaseId != "none" && (status.moduleDisabled || !status.payloadPresent) -> "无法判断"
-        status.activeReleaseId != "none" -> "自定义字体方案"
-        preflight == null || status.baseline == BaselineKind.CURRENT_VISIBLE -> "当前系统字体"
-        else -> "系统默认字体"
-    }
     val pendingScheme = when {
         status == null -> "未获取"
         status.warnings.any { "pending" in it } -> "无法判断"
@@ -472,18 +502,6 @@ private fun ModuleInfoCard(
         last == "none" -> "无"
         else -> "无法判断"
     }
-    val moduleLabel = snapshot?.moduleLabel() ?: "未获取"
-    val mountMode = when (snapshot?.vfsRuleStatus?.kind) {
-        VfsRuleKind.VFS_ENABLED -> "VFS 推荐模式"
-        VfsRuleKind.OVERLAY_DISABLE_UMOUNT -> "兼容模式（全局关闭隐藏）"
-        VfsRuleKind.UNKNOWN, null -> "未获取"
-        else -> "未配置（可能不生效）"
-    }
-    val rootValue = when (snapshot?.rootGranted) {
-        true -> "已授权"
-        false -> "未授权"
-        null -> "未获取"
-    }
     val themeConflict = when (preflight?.themeOverride) {
         false -> "无冲突"
         true -> "有冲突，请先切回默认字体"
@@ -498,62 +516,21 @@ private fun ModuleInfoCard(
 
     Card(
         modifier = Modifier.sectionCard(),
-        cornerRadius = 16.dp,
-        insideMargin = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        cornerRadius = CardDefaults.CornerRadius,
+        insideMargin = PaddingValues(vertical = 6.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (status?.hasError == true || actionError != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.errorContainer)
-                        .clickable(onClick = onOpenDiagnostics)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(MiuixIcons.Report, contentDescription = null,
-                        modifier = Modifier.size(18.dp), tint = colors.onErrorContainer)
-                    Column(modifier = Modifier.padding(start = 10.dp)) {
-                        Text("上次操作出现问题", fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium, color = colors.onErrorContainer)
-                        Text("点击查看技术诊断信息", fontSize = 12.sp, color = colors.onErrorContainer)
-                    }
-                }
-            }
-            InfoRow(MiuixIcons.Theme, "当前生效方案", activeScheme)
-            InfoRow(MiuixIcons.Update, "待生效方案", pendingScheme)
-            InfoRow(MiuixIcons.Backup, "初始基线 / 备份状态", baseline)
-            InfoRow(MiuixIcons.Ok, "上一份已验证方案", lastVerified)
-            InfoDivider()
-            InfoRow(
-                MiuixIcons.File, "字体模块", moduleLabel,
-                highlight = moduleLabel in setOf("未安装", "已禁用", "无法使用"),
-            )
-            InfoRow(
-                MiuixIcons.Layers, "挂载模式", mountMode,
-                highlight = mountMode.startsWith("未配置"),
-            )
-            InfoRow(MiuixIcons.Lock, "Root 权限", rootValue, highlight = rootValue == "未授权")
-            InfoRow(
-                MiuixIcons.Report, "主题字体冲突", themeConflict,
-                highlight = themeConflict.startsWith("有冲突"),
-            )
-            InfoRow(
-                MiuixIcons.Settings, "系统配置检查", configCheck,
-                highlight = configCheck.startsWith("系统配置已变"),
-            )
-        }
+        InfoRow(MiuixIcons.Update, "待生效方案", pendingScheme)
+        InfoRow(MiuixIcons.Backup, "初始基线 / 备份状态", baseline)
+        InfoRow(MiuixIcons.Ok, "上一份已验证方案", lastVerified)
+        InfoRow(
+            MiuixIcons.Report, "主题字体冲突", themeConflict,
+            highlight = themeConflict.startsWith("有冲突"),
+        )
+        InfoRow(
+            MiuixIcons.Settings, "系统配置检查", configCheck,
+            highlight = configCheck.startsWith("系统配置已变"),
+        )
     }
-}
-
-@Composable
-private fun InfoDivider() {
-    Box(
-        Modifier.fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.2f))
-            .height(1.dp),
-    )
 }
 
 @Composable
@@ -564,22 +541,24 @@ private fun InfoRow(
     highlight: Boolean = false,
 ) {
     val colors = MiuixTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp),
-            tint = if (highlight) colors.error else colors.onSurfaceVariantSummary)
-        Column(modifier = Modifier.padding(start = 14.dp).weight(1f)) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.onSurface)
-            Text(
-                value,
-                modifier = Modifier.padding(top = 2.dp),
-                fontSize = 13.sp,
-                color = if (highlight) colors.error else colors.onSurfaceVariantSummary,
+    BasicComponent(
+        title = title,
+        summary = value,
+        summaryColor = BasicComponentDefaults.summaryColor(
+            color = if (highlight) colors.error else colors.onSurfaceVariantSummary,
+        ),
+        startAction = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(end = 16.dp)
+                    .size(24.dp),
+                tint = if (highlight) colors.error else colors.onSurface,
             )
-        }
-    }
+        },
+        insideMargin = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+    )
 }
 
 @Composable
@@ -618,7 +597,8 @@ private fun versionSummary(snapshot: DeviceModuleSnapshot?): String {
     val raw = snapshot?.moduleVersion?.version?.trim().orEmpty()
     val version = raw.takeIf { it.isNotEmpty() }?.let { if (it.startsWith("v", ignoreCase = true)) it else "v$it" }
         ?: "未知"
-    return "版本：$version · 可以随时在字体库中更换字体"
+    val code = snapshot?.moduleVersion?.versionCode?.let { " ($it)" }.orEmpty()
+    return "版本：$version$code"
 }
 
 private fun heroTagOf(snapshot: DeviceModuleSnapshot?): String {
