@@ -15,6 +15,7 @@
 | v0.3.0 | 客户端迭代：设备端 HarfBuzz `hb-subset` 静态化引擎、强校验与去重导入闭环、预览页一键静态化与部署跳转 | 已完成（离线验收与真机端到端实测通过） |
 | UI 改版 + ZIP 导入增量（客户端源码仍为 v0.3.0） | Miuix `0.9.4` 规范界面重构、字体库体验优化、模块状态通俗化与 ZIP 多字体单选提取导入 | 已完成（离线验收与真机端到端实测通过） |
 | 垂直基线校准 + 多目标联动覆盖增量（客户端源码仍为 v0.3.0，模块仍为 v0.1.0） | 可选 `hhea`/`OS/2` 垂直度量校准与 `glyf` 自动诊断、多目标 `MiSans*VF.ttf` 联动覆盖策略 | 已完成（离线验收与真机端到端实测通过） |
+| 客户端交互与视觉优化增量（客户端源码仍为 v0.3.0，模块仍为 v0.1.0） | 自适应启动图标、调整后原字体删除询问、模块状态页副文本淡化与待生效方案字体名称展示 | 已完成（全量离线验收通过） |
 
 ## M0 已完成 · 仓库骨架与真机只读探测
 
@@ -150,8 +151,20 @@
   - 初次对原版第三方字体盲选 `+4.3%` 后，经 5x 放大像素测量发现电池百分比数字（上 `6px` / 下 `10px`）与蓝色「正在使用」胶囊（上 `12px` / 下 `16px`）均偏上 `4px`；离线 `glyf` 分析证实单字体控件居中取决于 `hhea 行框中心 − 字体自身 glyf 轮廓中心`，而非与 `MiSansVF` 行框中心的绝对差。
   - 升级 `SfntParser` 对 `glyf` 仅按 10 字节头随机采样常用汉字与数字几何中心，计算偏移与综合推荐值取代误导性硬编码 `+4.3%` 预设；对原版字体自动推荐 `-2.0%`（下移 `20 UPM`）校准并重启生效后，5x 像素复核电池数字（上 `8px` / 下 `8px`）与蓝色「正在使用」胶囊（上 `14px` / 下 `14px`）均实现 `0px` 绝对居中，新校准产物自动诊断为「已基本居中，通常无需校准」。
   - 实证边界：HyperOS 4 SystemUI 左侧状态栏时钟字体样式与字重随覆盖字体改变，但垂直位置在 `63 UPM`（`+4.3%` → `-2.0%`）跨度下零位移，表明其不响应 `hhea`/`OS/2` 垂直度量修补。
-- **真机 UI 细节修复（`f3013f5`）**：详情页 4 个 Tab 精简为「`粗细 / 基线 / 覆盖 / 信息`」消除省略号截断；新增 `detailTitleOf` 区分派生字体（校准/静态化）在详情页标题栏与部署确认页中的显示名，真机复核通过。
+  - **真机 UI 细节修复（`f3013f5`）**：详情页 4 个 Tab 精简为「`粗细 / 基线 / 覆盖 / 信息`」消除省略号截断；新增 `detailTitleOf` 区分派生字体（校准/静态化）在详情页标题栏与部署确认页中的显示名，真机复核通过。
 - **最终全量离线验收数据**：共执行 202 项单测，201 项通过、1 项失败（`probe/` 28 项全部通过、`tools/` 8 项全部通过、`module/` 26 项中 25 项通过、`:app:testDebugUnitTest` 140 项全部通过，0 错误、0 跳过）。失败项为 `module/test_module.py` 的 `test_template_files_use_lf`：Windows 检出启用 `core.autocrlf=true`，`git ls-files --eol` 核实 `module/template/bin/hyperfonts-ctl` 为 `i/lf w/crlf`，工作区 CRLF 触发断言，属检出环境行尾转换问题而非本轮变更引入；按约束未改动 `module/` 或 Git 配置。`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --console=plain` 构建成功（含 R8 混淆、资源压缩与 `lintVitalRelease`）；`app/build/outputs/apk/debug/app-debug.apk` `46,378,447` B，`app/build/outputs/apk/release/app-release-unsigned.apk` `5,455,905` B。
+
+## 客户端交互与视觉优化增量（客户端源码仍为 v0.3.0，模块仍为 v0.1.0）
+
+客户端源码仍为 `v0.3.0`（`versionCode=3`），模块保持 `v0.1.0`（`versionCode=4`）未改动；本轮仅迭代客户端交互与视觉，不变更发布契约、挂载策略与绝不自动重启红线。4 项改动均已同步 `origin/main`：
+
+1. **自适应启动图标重设计**（`ea46f93`）：深海钴蓝斜向渐变背景 + 左粗右细几何 `H` 与中央微调滑轨圆珠前景，新增 `ic_launcher_monochrome.xml` 单色主题图标并接入 `ic_launcher.xml` / `ic_launcher_round.xml`。
+2. **字体调整后原字体删除询问**（`444c3dd`）：设备端静态化 / 垂直基线校准成功后弹窗询问是否删除修改前的本地原字体，含原字体正处于系统使用态的安全提示，确认删除后自动切换至新生成字体详情页；新增 `PostAdjustCleanup` 与单测。
+3. **模块状态页副文本颜色调淡**（`ec44346`）：基于 Miuix `0.9.4` 半透明 `onSurfaceVariantSummary` 按比例衰减 alpha，高亮错误项保持红色；新增 `MutedSummaryColorTest`。
+4. **模块状态页与 Hero 状态卡展示待生效方案字体名称**（`b3a94a6`）：不改动 `module/`，优先只读解析 `releases/<releaseId>/manifest.tsv` 主字体 SHA-256 匹配本地字体库，其次回退应用私有 `SchemeLabelStore` 持久化标签；新增 `ReleaseManifestParser` 与相关单测。
+
+- **全量离线验收（实际运行结果）**：共执行 221 项单测，220 项通过、1 项失败（`probe/` 28 项全部通过、`tools/` 8 项全部通过、`module/` 26 项中 25 项通过、`:app:testDebugUnitTest` 159 项全部通过，0 错误、0 跳过）。失败项为 `module/test_module.py` 的 `test_template_files_use_lf`：Windows 检出启用 `core.autocrlf=true`，`git ls-files --eol` 核实 `module/template/bin/hyperfonts-ctl` 为 `i/lf w/crlf`，工作区 CRLF 触发断言，属检出环境行尾转换问题而非本轮变更引入；按约束未改动 `module/` 或 Git 配置。
+- **构建验收**：`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --console=plain` 成功（含 R8 混淆、资源压缩与 `lintVitalRelease`）；`app/build/outputs/apk/debug/app-debug.apk` `46,400,809` B；`app/build/outputs/apk/release/app-release-unsigned.apk` `5,459,681` B。
 
 ## 已完成决策
 
@@ -209,3 +222,4 @@
 - [x] v0.3.0 真机端到端静态化实测：在小米 17 Pro Max 上验证设备端静态化生成（出厂可变字体 `20,093,424 B` → `wght=250` 静态字体 `8,977,968 B`）、强校验导入、去重提示、一键跳转部署与 `fvar` 移除/细字重渲染复核全部通过。
 - [x] 字体垂直基线/度量校准（`3f19fdb` + `f3013f5`，已完成真机端到端实测）：针对第三方字体垂直居中偏差实现纯 Kotlin 可选垂直度量校准器、强校验去重导入闭环、详情页「基线校准」Tab 与 `glyf` 轮廓自动诊断；实测 `-2.0%` 校准后电池数字与蓝色胶囊 `0px` 绝对居中，并确认 SystemUI 左侧时钟不响应垂直度量修补。
 - [x] 多目标字体联动覆盖（`69d35c1` + `b2fa772`，已完成真机端到端实测）：针对 Google Play / Instagram 等应用 CJK 回退截胡问题，在安全白名单与复用 `stage-bundle` 前提下补齐 `MiSansKoreanVF.ttf` 并实现「仅主字体 / 简繁日韩联动（推荐） / 全联动含拉丁」3 档策略；重启后 `verify = VERIFIED`、4 目标 SHA-256 命中、跨应用汉字粗细 100% 统一。
+- [x] 客户端交互与视觉优化与全量离线验收（`ea46f93` / `444c3dd` / `ec44346` / `b3a94a6`，客户端源码仍为 v0.3.0、模块仍为 v0.1.0）：自适应启动图标与单色主题图标、调整后原字体删除询问、模块状态页副文本淡化、待生效方案字体名称展示；221 项离线单测（220 项通过，1 项已知 Windows `core.autocrlf` 行尾失败）及 Debug/Release 构建全部通过。
