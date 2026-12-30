@@ -101,6 +101,7 @@ data class DeviceModuleSnapshot(
     val preflight: PreflightReport? = null,
     val moduleVersion: ModuleVersionInfo? = null,
     val systemFontSettings: SystemFontSettings? = null,
+    val pendingFontSha256: String? = null,
 )
 
 /**

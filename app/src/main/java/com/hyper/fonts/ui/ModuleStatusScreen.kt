@@ -51,6 +51,7 @@ import com.hyper.fonts.ctl.HyperFontsCtlContract
 import com.hyper.fonts.ctl.ModuleVersionInfo
 import com.hyper.fonts.ctl.VfsRuleKind
 import com.hyper.fonts.ctl.VfsRuleStatus
+import com.hyper.fonts.data.ImportedFontRecord
 import com.hyper.fonts.scheme.RebootVerifyResult
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +114,7 @@ fun ModuleStatusScreen(
     onVerifyAfterReboot: () -> Unit,
     onRollbackToEmpty: () -> Unit,
     onRollbackToLastVerified: () -> Unit,
+    pendingFontName: String? = null,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     modifier: Modifier = Modifier,
 ) {
@@ -123,7 +125,7 @@ fun ModuleStatusScreen(
     val enabled = snapshot?.rootGranted == true && snapshot.ctlExecutable && !busy
     val last = status?.lastVerifiedReleaseId
     val hasLast = !last.isNullOrBlank() && last != "none"
-    val health = healthStateOf(snapshot, loading)
+    val health = healthStateOf(snapshot, loading, pendingFontName)
     val softSummaryColors = BasicComponentDefaults.summaryColor(
         color = mutedSummaryColor(MiuixTheme.colorScheme.onSurfaceVariantSummary),
     )
@@ -184,7 +186,7 @@ fun ModuleStatusScreen(
             )
         }
         item {
-            SchemeBackupCheckCard(snapshot = snapshot)
+            SchemeBackupCheckCard(snapshot = snapshot, pendingFontName = pendingFontName)
         }
         item { SmallTitle(text = "常用操作") }
         item {
@@ -484,19 +486,12 @@ private fun ModuleRuntimeCard(
 }
 
 @Composable
-private fun SchemeBackupCheckCard(snapshot: DeviceModuleSnapshot?) {
+private fun SchemeBackupCheckCard(snapshot: DeviceModuleSnapshot?, pendingFontName: String?) {
     val status = snapshot?.status?.takeIf { snapshot.rootGranted }
     val preflight = snapshot?.preflight
     val last = status?.lastVerifiedReleaseId
     val hasLast = !last.isNullOrBlank() && last != "none"
-    val pendingScheme = when {
-        status == null -> "未获取"
-        status.warnings.any { "pending" in it } -> "无法判断"
-        status.pending.isClear -> "恢复系统默认"
-        status.pending.isApply -> "新字体方案"
-        status.pending.isNone -> "无"
-        else -> "无法判断"
-    }
+    val pendingScheme = pendingSchemeSummary(snapshot, pendingFontName)
     val baseline = when (status?.baseline) {
         BaselineKind.FACTORY_BASELINE -> "已备份出厂字体"
         BaselineKind.CURRENT_VISIBLE -> "已记录当前字体（非出厂原版）"
@@ -623,7 +618,43 @@ private fun heroTagOf(snapshot: DeviceModuleSnapshot?): String {
     return "VFS · $scheme"
 }
 
-private fun healthStateOf(snapshot: DeviceModuleSnapshot?, loading: Boolean): HealthState = when {
+/**
+ * Resolves the human-readable name of the pending apply scheme. Prefers matching the
+ * manifest's primary font SHA-256 against the local library; falls back to the persisted
+ * `releaseId -> label` map when the font record is gone or the manifest is unavailable.
+ */
+internal fun resolvePendingFontName(
+    snapshot: DeviceModuleSnapshot?,
+    fonts: List<ImportedFontRecord>,
+    releaseLabels: Map<String, String>,
+): String? {
+    val status = snapshot?.status?.takeIf { snapshot.rootGranted } ?: return null
+    if (!status.pending.isApply || status.warnings.any { "pending" in it }) return null
+    val sha = snapshot.pendingFontSha256?.takeIf { HyperFontsCtlContract.isValidSha256(it) }
+    if (sha != null) {
+        val matched = fonts.firstOrNull { it.sha256.equals(sha, ignoreCase = true) }
+        if (matched != null) return detailTitleOf(matched)
+    }
+    return releaseLabels[status.pending.releaseId]?.takeIf { it.isNotBlank() }
+}
+
+internal fun pendingSchemeSummary(snapshot: DeviceModuleSnapshot?, pendingFontName: String?): String {
+    val status = snapshot?.status?.takeIf { snapshot.rootGranted }
+    return when {
+        status == null -> "未获取"
+        status.warnings.any { "pending" in it } -> "无法判断"
+        status.pending.isClear -> "恢复系统默认"
+        status.pending.isApply -> pendingFontName?.let { "$it（重启后生效）" } ?: "新字体方案"
+        status.pending.isNone -> "无"
+        else -> "无法判断"
+    }
+}
+
+private fun healthStateOf(
+    snapshot: DeviceModuleSnapshot?,
+    loading: Boolean,
+    pendingFontName: String? = null,
+): HealthState = when {
     loading -> HealthState("正在检查字体模块", "请稍候…", UiTone.NEUTRAL, HeroKind.LOADING, "正在检查")
     snapshot == null -> HealthState("未能读取模块状态", "请刷新状态后再试", UiTone.WARNING, HeroKind.WARNING, "状态未知")
     !snapshot.rootGranted -> HealthState("需要 Root 权限", "请在 SukiSU Ultra 中允许本应用获取 Root 权限，然后点击刷新", UiTone.ERROR, HeroKind.ERROR, "Root 未授权")
@@ -641,6 +672,11 @@ private fun healthStateOf(snapshot: DeviceModuleSnapshot?, loading: Boolean): He
     snapshot.preflight?.configFingerprintStatus == ConfigFingerprintStatus.CHANGED ->
         HealthState("系统字体配置有变化", "请在下方重新记录系统状态", UiTone.WARNING, HeroKind.WARNING, "配置指纹变化")
     !snapshot.readyForSwitch() -> HealthState("暂时无法确认模块状态", "请刷新重试，仍有问题时请检查模块版本和技术诊断信息", UiTone.WARNING, HeroKind.WARNING, "状态待确认")
+    snapshot.status?.hasPending == true && !snapshot.status.pending.isClear && pendingFontName != null ->
+        HealthState(
+            "新字体已就绪，重启后生效",
+            "待生效字体：$pendingFontName；重启手机即可启用，重启前随时可以取消",
+            UiTone.HIGHLIGHT, HeroKind.PENDING, "待生效")
     snapshot.status?.hasPending == true -> HealthState(
         if (snapshot.status.pending.isClear) "重启后将恢复系统默认字体" else "新字体已就绪，重启后生效",
         "方案已保存，重启手机即可启用；重启前随时可以取消", UiTone.HIGHLIGHT, HeroKind.PENDING, "待生效")

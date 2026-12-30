@@ -25,6 +25,7 @@ import com.hyper.fonts.data.FontLibraryRepository
 import com.hyper.fonts.data.ImportFontResult
 import com.hyper.fonts.data.ImportInspectionResult
 import com.hyper.fonts.data.ImportedFontRecord
+import com.hyper.fonts.data.SchemeLabelStore
 import com.hyper.fonts.data.ZipFontEntry
 import com.hyper.fonts.instancer.MetricsCalibrationRequest
 import com.hyper.fonts.instancer.MetricsCalibrationResult
@@ -78,6 +79,9 @@ fun HyperFontsApp() {
     val repository = remember(appContext) { FontLibraryRepository(appContext) }
     val ctlClient = remember { LibsuHyperFontsCtlClient() }
     val publisher = remember(ctlClient) { FontSchemePublisher(ctlClient) }
+    val schemeLabelStore = remember(appContext) {
+        SchemeLabelStore(File(appContext.filesDir, "hyperfonts/scheme_labels.tsv"))
+    }
     val stagingWorkDir = remember(appContext) { File(appContext.cacheDir, "scheme_staging") }
     val instancerWorkDir = remember(appContext) { File(appContext.cacheDir, "instancer_tmp") }
     val fontInstancer = remember(repository, instancerWorkDir) {
@@ -102,6 +106,7 @@ fun HyperFontsApp() {
     var metricsCalibrationResult by remember { mutableStateOf<MetricsCalibrationResult?>(null) }
 
     var fonts by remember { mutableStateOf(emptyList<ImportedFontRecord>()) }
+    var schemeLabels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var importing by remember { mutableStateOf(false) }
     var importFeedback by remember { mutableStateOf<ImportFeedback?>(null) }
     var zipSelection by remember { mutableStateOf<ImportInspectionResult.ZipSelection?>(null) }
@@ -120,6 +125,7 @@ fun HyperFontsApp() {
     val currentDeviceFontSha256 = statusSnapshot?.preflight?.productMisansVfSha256
         ?.takeIf { HyperFontsCtlContract.isValidSha256(it) }
         ?: nonRootProductSha256
+    val pendingFontName = resolvePendingFontName(statusSnapshot, fonts, schemeLabels)
 
     suspend fun refreshFonts() {
         fonts = withContext(Dispatchers.IO) { repository.store.listFonts() }
@@ -203,6 +209,7 @@ fun HyperFontsApp() {
         mappingConfig: WeightMappingConfig,
         snapshot: DeviceModuleSnapshot,
         targetPreset: OverrideTargetPreset,
+        fontLabel: String,
     ) {
         runModuleAction(
             showSuccessFeedback = false,
@@ -217,7 +224,13 @@ fun HyperFontsApp() {
                 workDir = stagingWorkDir,
                 targetPreset = targetPreset,
             )
-            if (result.success) deploySheetOpen = false
+            if (result.success) {
+                deploySheetOpen = false
+                val id = result.releaseId
+                if (id != null && fontLabel.isNotBlank()) {
+                    schemeLabels = withContext(Dispatchers.IO) { schemeLabelStore.record(id, fontLabel) }
+                }
+            }
             ModuleActionOutcome(
                 success = result.success,
                 message = if (result.success) {
@@ -391,6 +404,9 @@ fun HyperFontsApp() {
     // 启动时读取私有字体库、非 Root 摘要，并在后台静默执行一次环境检查并缓存，
     // 后续应用字体直接复用缓存，绝不自动重启。
     LaunchedEffect(repository) { refreshFonts() }
+    LaunchedEffect(schemeLabelStore) {
+        schemeLabels = withContext(Dispatchers.IO) { schemeLabelStore.loadAll() }
+    }
     LaunchedEffect(Unit) {
         val digest = withContext(Dispatchers.IO) { readNonRootFontDigest("/product/fonts/MiSansVF.ttf") }
         val sha256 = digest.sha256?.takeIf { HyperFontsCtlContract.isValidSha256(it) }
@@ -582,7 +598,12 @@ fun HyperFontsApp() {
                     deploySheetOpen = deploySheetOpen,
                     onDeploySheetOpenChange = { deploySheetOpen = it },
                     onRefreshStatus = ::refreshStatus,
-                    onPublishScheme = ::onPublishScheme,
+                    onPublishScheme = { parsed, file, faceIndex, mapping, snapshot, targetPreset ->
+                        onPublishScheme(
+                            parsed, file, faceIndex, mapping, snapshot, targetPreset,
+                            fontLabel = detailTitleOf(currentPreview),
+                        )
+                    },
                     onRecordBaseline = ::onRecordBaseline,
                     onCancelPending = ::onCancelPending,
                     onRequestReboot = requestReboot,
@@ -644,6 +665,7 @@ fun HyperFontsApp() {
                         onVerifyAfterReboot = ::onVerifyAfterReboot,
                         onRollbackToEmpty = ::onRollbackToEmpty,
                         onRollbackToLastVerified = ::onRollbackToLastVerified,
+                        pendingFontName = pendingFontName,
                         contentPadding = innerPadding,
                         modifier = Modifier.fillMaxSize(),
                     )

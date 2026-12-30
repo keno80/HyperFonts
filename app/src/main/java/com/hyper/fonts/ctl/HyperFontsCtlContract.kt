@@ -8,6 +8,7 @@ object HyperFontsCtlContract {
     const val LEGACY_CONFIG_PATH = "/data/adb/hybrid_mount/config.toml"
     const val BASELINE_XML_HYPER_FONTS = "/data/adb/hyperfonts/baseline_xml/hyper_fonts.xml"
     const val BASELINE_XML_HYPER_FONT_FALLBACK = "/data/adb/hyperfonts/baseline_xml/hyper_font_fallback.xml"
+    const val RELEASES_DIR = "/data/adb/hyperfonts/releases"
     const val TARGET_MISANS_VF = "system/product/fonts/MiSansVF.ttf"
     const val TARGET_MISANS_TC_VF = "system/product/fonts/MiSansTCVF.ttf"
     const val TARGET_MISANS_JP_VF = "system/product/fonts/MiSansJapaneseVF.ttf"
@@ -42,6 +43,10 @@ object HyperFontsCtlContract {
     }
 
     fun isValidSha256(hex: String): Boolean = SHA256_REGEX.matches(hex)
+
+    /** Read-only path to a release's manifest; returns null for invalid release ids. */
+    fun releaseManifestPath(releaseId: String): String? =
+        if (isValidReleaseId(releaseId)) "$RELEASES_DIR/$releaseId/manifest.tsv" else null
 
     /** Maps a whitelisted module target path to its on-device runtime path; unknown prefixes return null. */
     fun targetToRuntimePath(target: String): String? = when {

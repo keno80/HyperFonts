@@ -80,6 +80,19 @@ class LibsuHyperFontsCtlClient(
 
         val statusText = if (ctlExecutable) runCommand(shell, "$quotedCtl status").stdout else null
         val parsedStatus = statusText?.let { CtlStatusParser.parse(it) }
+        // Read-only primary font digest of the pending release; absent/malformed manifest stays null.
+        val pendingFontSha256 = if (parsedStatus?.pending?.isApply == true) {
+            runCatching {
+                val manifestPath = HyperFontsCtlContract.releaseManifestPath(parsedStatus.pending.releaseId)
+                    ?: return@runCatching null
+                val quotedManifest = CtlCommandBuilder.quote(manifestPath)
+                val manifest = runCommand(shell, "if [ -f $quotedManifest ]; then cat $quotedManifest; fi")
+                manifest.takeIf { it.success }?.stdout
+                    ?.let { ReleaseManifestParser.extractPrimaryFontSha256(it) }
+            }.getOrNull()
+        } else {
+            null
+        }
         // Older modules without `preflight` return non-zero; keep preflight = null without
         // breaking the existing status view.
         val preflightResult = if (ctlExecutable) runCommand(shell, "$quotedCtl preflight") else null
@@ -137,6 +150,7 @@ class LibsuHyperFontsCtlClient(
             preflight = parsedPreflight,
             moduleVersion = moduleVersion,
             systemFontSettings = systemFontSettings,
+            pendingFontSha256 = pendingFontSha256,
         )
     }
 
