@@ -91,6 +91,7 @@ fun HyperFontsApp() {
 
     var selectedTab by remember { mutableStateOf(MainTab.LIBRARY) }
     var previewRecord by remember { mutableStateOf<ImportedFontRecord?>(null) }
+    var postAdjustDeletePrompt by remember { mutableStateOf<PostAdjustDeletePrompt?>(null) }
     var searchOpen by remember { mutableStateOf(false) }
     var confirmingReboot by remember { mutableStateOf(false) }
     var confirmingPublishReboot by remember { mutableStateOf(false) }
@@ -115,6 +116,10 @@ fun HyperFontsApp() {
     var actionFeedbackIsError by remember { mutableStateOf(false) }
     var lastActionError by remember { mutableStateOf<String?>(null) }
     var lastVerifyResult by remember { mutableStateOf<RebootVerifyResult?>(null) }
+
+    val currentDeviceFontSha256 = statusSnapshot?.preflight?.productMisansVfSha256
+        ?.takeIf { HyperFontsCtlContract.isValidSha256(it) }
+        ?: nonRootProductSha256
 
     suspend fun refreshFonts() {
         fonts = withContext(Dispatchers.IO) { repository.store.listFonts() }
@@ -320,6 +325,15 @@ fun HyperFontsApp() {
                 }
                 refreshFonts()
                 instantiateResult = result
+                if (previewRecord?.id == record.id) {
+                    postAdjustDeletePrompt = buildPostAdjustDeletePrompt(
+                        source = record,
+                        generated = result.record,
+                        success = result.success,
+                        currentDeviceFontSha256 = currentDeviceFontSha256,
+                        activeReleaseId = statusSnapshot?.status?.activeReleaseId,
+                    )
+                }
             } finally {
                 instantiating = false
             }
@@ -351,6 +365,15 @@ fun HyperFontsApp() {
                 }
                 refreshFonts()
                 metricsCalibrationResult = result
+                if (previewRecord?.id == record.id) {
+                    postAdjustDeletePrompt = buildPostAdjustDeletePrompt(
+                        source = record,
+                        generated = result.record,
+                        success = result.success,
+                        currentDeviceFontSha256 = currentDeviceFontSha256,
+                        activeReleaseId = statusSnapshot?.status?.activeReleaseId,
+                    )
+                }
             } finally {
                 calibratingMetrics = false
             }
@@ -358,6 +381,7 @@ fun HyperFontsApp() {
     }
 
     fun onOpenGeneratedFont(record: ImportedFontRecord) {
+        postAdjustDeletePrompt = null
         actionFeedback = null
         instantiateResult = null
         metricsCalibrationResult = null
@@ -454,20 +478,18 @@ fun HyperFontsApp() {
     }
 
     LaunchedEffect(previewRecord?.id) {
+        postAdjustDeletePrompt = null
         deploySheetOpen = false
         metricsCalibrationResult = null
     }
 
     BackHandler(enabled = previewRecord != null) {
+        postAdjustDeletePrompt = null
         actionFeedback = null
         instantiateResult = null
         metricsCalibrationResult = null
         previewRecord = null
     }
-
-    val currentDeviceFontSha256 = statusSnapshot?.preflight?.productMisansVfSha256
-        ?.takeIf { HyperFontsCtlContract.isValidSha256(it) }
-        ?: nonRootProductSha256
 
     val requestReboot = { confirmingReboot = true }
 
@@ -484,6 +506,7 @@ fun HyperFontsApp() {
                         title = detailTitleOf(currentPreview),
                         navigationIcon = {
                             IconButton(onClick = {
+                                postAdjustDeletePrompt = null
                                 actionFeedback = null
                                 instantiateResult = null
                                 metricsCalibrationResult = null
@@ -658,6 +681,35 @@ fun HyperFontsApp() {
             onConfirm = {
                 confirmingReboot = false
                 onRebootDevice()
+            },
+        )
+
+        MiuixConfirmDialog(
+            show = postAdjustDeletePrompt != null,
+            title = "是否删除修改前的字体？",
+            summary = postAdjustDeletePrompt?.summaryText().orEmpty(),
+            confirmLabel = "删除原字体",
+            cancelLabel = "保留原字体",
+            onDismiss = { postAdjustDeletePrompt = null },
+            onConfirm = {
+                val prompt = postAdjustDeletePrompt ?: return@MiuixConfirmDialog
+                postAdjustDeletePrompt = null
+                scope.launch {
+                    val deleted = withContext(Dispatchers.IO) {
+                        runCatching { repository.store.deleteFont(prompt.source.id) }.getOrDefault(false)
+                    }
+                    refreshFonts()
+                    if (deleted) {
+                        if (previewRecord?.id == prompt.source.id) {
+                            onOpenGeneratedFont(prompt.generated)
+                        }
+                    } else {
+                        importFeedback = ImportFeedback(
+                            ImportFeedbackKind.ERROR,
+                            "删除失败：${detailTitleOf(prompt.source)}",
+                        )
+                    }
+                }
             },
         )
     }
