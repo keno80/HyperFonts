@@ -444,6 +444,100 @@ class FontSchemePublisherTest {
     }
 
     @Test
+    fun publishFullMisansPresetStagesAllTargetsAndXmlCopies() = runBlocking {
+        val (font, parsed) = writeFakeFont(min = 200f, max = 600f)
+        val work = workDir()
+        val releaseId = "scheme-linked-1"
+        val gateway = FakeGateway(baselineXml = baselineCopies())
+        val publisher = FontSchemePublisher(gateway, targetExists = { true })
+
+        val result = publisher.publish(
+            parsedFont = parsed,
+            fontFile = font,
+            selectedFaceIndex = 0,
+            mappingConfig = WeightMappingConfig(),
+            snapshot = snapshot(),
+            workDir = work,
+            releaseId = releaseId,
+            targetPreset = OverrideTargetPreset.FULL_MISANS,
+        )
+
+        assertTrue("blockers=${result.blockers}", result.success)
+        assertTrue(result.includesXmlOverlay)
+        assertEquals(6, gateway.stagedEntries.size)
+        assertEquals(
+            listOf(
+                HyperFontsCtlContract.TARGET_MISANS_VF,
+                HyperFontsCtlContract.TARGET_MISANS_TC_VF,
+                HyperFontsCtlContract.TARGET_MISANS_JP_VF,
+                HyperFontsCtlContract.TARGET_MISANS_LATIN_VF,
+                HyperFontsCtlContract.TARGET_HYPER_FONTS_XML,
+                HyperFontsCtlContract.TARGET_HYPER_FONT_FALLBACK_XML,
+            ),
+            gateway.stagedEntries.map { it.target },
+        )
+        gateway.stagedEntries.take(4).forEach { entry ->
+            assertEquals(BundleEntry(entry.target, font.absolutePath, parsed.sha256), entry)
+        }
+        assertEquals(
+            listOf(
+                HyperFontsCtlContract.TARGET_MISANS_VF,
+                HyperFontsCtlContract.TARGET_MISANS_TC_VF,
+                HyperFontsCtlContract.TARGET_MISANS_JP_VF,
+                HyperFontsCtlContract.TARGET_MISANS_LATIN_VF,
+            ),
+            result.deployedTargets,
+        )
+        assertTrue(result.skippedTargets.isEmpty())
+        assertTrue(result.warnings.none { it.contains("已自动跳过") })
+        assertEquals(0, gateway.rebootCalls)
+        assertFalse(File(work, releaseId).exists())
+    }
+
+    @Test
+    fun publishLinkedPresetSkipsMissingTargetsAndMergesWarnings() = runBlocking {
+        val (font, parsed) = writeFakeFont()
+        val gateway = FakeGateway()
+        val present = setOf(
+            "/product/fonts/MiSansVF.ttf",
+            "/product/fonts/MiSansJapaneseVF.ttf",
+        )
+        val publisher = FontSchemePublisher(gateway, targetExists = { it in present })
+
+        val result = publisher.publish(
+            parsedFont = parsed,
+            fontFile = font,
+            selectedFaceIndex = 0,
+            mappingConfig = WeightMappingConfig(mode = WeightMappingMode.KEEP_SYSTEM_DEFAULT),
+            snapshot = snapshot(),
+            workDir = workDir(),
+            releaseId = "scheme-linked-missing",
+            targetPreset = OverrideTargetPreset.FULL_MISANS,
+        )
+
+        assertTrue("blockers=${result.blockers}", result.success)
+        assertEquals(
+            listOf(
+                BundleEntry(HyperFontsCtlContract.TARGET_MISANS_VF, font.absolutePath, parsed.sha256),
+                BundleEntry(HyperFontsCtlContract.TARGET_MISANS_JP_VF, font.absolutePath, parsed.sha256),
+            ),
+            gateway.stagedEntries,
+        )
+        assertEquals(
+            listOf(HyperFontsCtlContract.TARGET_MISANS_VF, HyperFontsCtlContract.TARGET_MISANS_JP_VF),
+            result.deployedTargets,
+        )
+        assertEquals(
+            listOf(HyperFontsCtlContract.TARGET_MISANS_TC_VF, HyperFontsCtlContract.TARGET_MISANS_LATIN_VF),
+            result.skippedTargets,
+        )
+        assertEquals(2, result.warnings.size)
+        assertTrue(result.warnings.any { it.contains("MiSansTCVF.ttf") })
+        assertTrue(result.warnings.any { it.contains("MiSansLatinVF.ttf") })
+        assertEquals(0, gateway.rebootCalls)
+    }
+
+    @Test
     fun generateReleaseIdMatchesWhitelist() {
         val id = generateReleaseId()
         assertTrue(HyperFontsCtlContract.isValidReleaseId(id))

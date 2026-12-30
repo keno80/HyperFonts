@@ -24,6 +24,8 @@ data class PublishSchemeResult(
     val message: String,
     val blockers: List<String> = emptyList(),
     val warnings: List<String> = emptyList(),
+    val deployedTargets: List<String> = emptyList(),
+    val skippedTargets: List<String> = emptyList(),
 )
 
 data class NonRootFontDigest(
@@ -76,6 +78,7 @@ fun readNonRootFontDigest(path: String): NonRootFontDigest = runCatching {
 class FontSchemePublisher(
     private val gateway: HyperFontsCtlGateway,
     private val nonRootReader: (String) -> NonRootFontDigest = ::readNonRootFontDigest,
+    private val targetExists: (String) -> Boolean = { File(it).isFile },
 ) {
     suspend fun publish(
         parsedFont: ParsedFontFile,
@@ -85,6 +88,7 @@ class FontSchemePublisher(
         snapshot: DeviceModuleSnapshot,
         workDir: File,
         releaseId: String = generateReleaseId(),
+        targetPreset: OverrideTargetPreset = OverrideTargetPreset.SINGLE_SC,
     ): PublishSchemeResult {
         val validation = DeploymentPlanValidator.validate(
             parsedFont,
@@ -122,9 +126,13 @@ class FontSchemePublisher(
             )
         }
 
-        val entries = mutableListOf(
-            BundleEntry(HyperFontsCtlContract.TARGET_MISANS_VF, fontFile.absolutePath, parsedFont.sha256),
-        )
+        val resolvedTargets = OverrideTargetResolver.resolve(targetPreset, targetExists)
+        val warnings = validation.warnings + resolvedTargets.warnings
+        val deployedTargets = resolvedTargets.activeTargets.map { it.targetPath }
+        val skippedTargets = resolvedTargets.skippedMissingTargets.map { it.targetPath }
+        val entries = resolvedTargets.activeTargets.mapTo(mutableListOf()) { target ->
+            BundleEntry(target.targetPath, fontFile.absolutePath, parsedFont.sha256)
+        }
         var configFingerprint: String? = null
         val xmlTempDir = File(workDir, releaseId)
         try {
@@ -138,7 +146,7 @@ class FontSchemePublisher(
                     return PublishSchemeResult(
                         success = false,
                         message = "读取原始系统 XML 快照失败：${it.message ?: "未知错误"}",
-                        warnings = validation.warnings,
+                        warnings = warnings,
                     )
                 }
                 val range = wghtAxis.minValue..wghtAxis.maxValue
@@ -148,7 +156,7 @@ class FontSchemePublisher(
                     return PublishSchemeResult(
                         success = false,
                         message = "生成 hyper_fonts.xml 配置副本失败：${it.message ?: "未知错误"}",
-                        warnings = validation.warnings,
+                        warnings = warnings,
                     )
                 }
                 val rewriteFallback = HyperFontXmlGenerator.rewriteXml(
@@ -157,7 +165,7 @@ class FontSchemePublisher(
                     return PublishSchemeResult(
                         success = false,
                         message = "生成 hyper_font_fallback.xml 配置副本失败：${it.message ?: "未知错误"}",
-                        warnings = validation.warnings,
+                        warnings = warnings,
                     )
                 }
                 if (!xmlTempDir.exists() && !xmlTempDir.mkdirs()) {
@@ -196,7 +204,9 @@ class FontSchemePublisher(
                     releaseId = releaseId,
                     includesXmlOverlay = validation.needsXmlOverlay,
                     message = "暂存字体方案失败：${stageResult.stderr.ifBlank { stageResult.stdout }.ifBlank { "exit=${stageResult.exitCode}" }}",
-                    warnings = validation.warnings,
+                    warnings = warnings,
+                    deployedTargets = deployedTargets,
+                    skippedTargets = skippedTargets,
                 )
             }
             val commitResult = gateway.commit(releaseId)
@@ -206,7 +216,9 @@ class FontSchemePublisher(
                     releaseId = releaseId,
                     includesXmlOverlay = validation.needsXmlOverlay,
                     message = "保存字体方案失败：${commitResult.stderr.ifBlank { commitResult.stdout }.ifBlank { "exit=${commitResult.exitCode}" }}",
-                    warnings = validation.warnings,
+                    warnings = warnings,
+                    deployedTargets = deployedTargets,
+                    skippedTargets = skippedTargets,
                 )
             }
             return PublishSchemeResult(
@@ -214,7 +226,9 @@ class FontSchemePublisher(
                 releaseId = releaseId,
                 includesXmlOverlay = validation.needsXmlOverlay,
                 message = "字体方案已保存，重启手机后生效",
-                warnings = validation.warnings,
+                warnings = warnings,
+                deployedTargets = deployedTargets,
+                skippedTargets = skippedTargets,
             )
         } finally {
             if (validation.needsXmlOverlay) {

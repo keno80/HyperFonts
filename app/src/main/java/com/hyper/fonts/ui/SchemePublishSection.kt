@@ -32,6 +32,8 @@ import com.hyper.fonts.instancer.StaticInstanceNaming
 import com.hyper.fonts.instancer.StaticInstanceResult
 import com.hyper.fonts.scheme.DeploymentPlanValidator
 import com.hyper.fonts.scheme.HyperOsWeightSpec
+import com.hyper.fonts.scheme.OverrideTargetPreset
+import com.hyper.fonts.scheme.OverrideTargetResolver
 import com.hyper.fonts.scheme.StaticInstantiateCommandBuilder
 import com.hyper.fonts.scheme.WeightMappingConfig
 import com.hyper.fonts.scheme.WeightMappingEngine
@@ -453,7 +455,7 @@ fun SchemePublishSection(
     statusError: String? = null,
     actionBusy: Boolean,
     onRefreshStatus: () -> Unit,
-    onPublish: (ParsedFontFile, File, Int, WeightMappingConfig, DeviceModuleSnapshot) -> Unit,
+    onPublish: (ParsedFontFile, File, Int, WeightMappingConfig, DeviceModuleSnapshot, OverrideTargetPreset) -> Unit,
     onRecordBaseline: () -> Unit,
     onCancelPending: () -> Unit,
     onRequestReboot: () -> Unit,
@@ -461,6 +463,7 @@ fun SchemePublishSection(
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
+    var targetPreset by remember { mutableStateOf(OverrideTargetPreset.CJK_LINKED) }
     Column(modifier = modifier.fillMaxWidth()) {
         if (parsedFile == null) {
             Text("正在解析字体…", fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
@@ -486,6 +489,47 @@ fun SchemePublishSection(
         })
         if (validation.needsXmlOverlay) {
             Text("实验性设置会使用系统配置副本，在 HyperOS 4 上可能无法改变粗细。", fontSize = 14.sp)
+        }
+        Spacer(Modifier.height(16.dp))
+        val resolvedTargets = remember(targetPreset) {
+            OverrideTargetResolver.resolve(targetPreset) { File(it).isFile }
+        }
+        Text("覆盖范围", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OverrideTargetPreset.values().forEach { preset ->
+                val selected = targetPreset == preset
+                TextButton(
+                    text = preset.label,
+                    onClick = { targetPreset = preset },
+                    modifier = Modifier.padding(end = 2.dp),
+                    colors = if (selected) ButtonDefaults.textButtonColorsPrimary()
+                    else ButtonDefaults.textButtonColors(),
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "将联动覆盖 ${resolvedTargets.activeTargets.size} 个字体：" +
+                resolvedTargets.activeTargets.joinToString("、") { it.fileName },
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "可缓解 Google Play 等应用简繁混杂；仅覆盖设备已存在的 MiSans*VF.ttf，不触碰 NotoSansCJK.ttc",
+            fontSize = 12.sp,
+            color = colors.onSurfaceVariantSummary,
+        )
+        if (resolvedTargets.skippedMissingTargets.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "已跳过设备缺少的字体：${resolvedTargets.skippedMissingTargets.joinToString("、") { it.fileName }}",
+                fontSize = 12.sp,
+                color = colors.error,
+            )
         }
         Spacer(Modifier.height(16.dp))
         if (snapshot == null) {
@@ -581,7 +625,7 @@ fun SchemePublishSection(
             Spacer(Modifier.height(12.dp))
             TextButton(
                 text = if (actionBusy) "正在处理…" else "保存方案（重启后生效）",
-                onClick = { onPublish(parsedFile, fontFile, faceIndex, mappingConfig, snapshot) },
+                onClick = { onPublish(parsedFile, fontFile, faceIndex, mappingConfig, snapshot, targetPreset) },
                 enabled = !busy && validation.canDeploy && snapshot.readyForSwitch(),
                 modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary(),
             )

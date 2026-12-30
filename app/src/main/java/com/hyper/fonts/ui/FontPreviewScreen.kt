@@ -39,6 +39,7 @@ import com.hyper.fonts.data.FontLibraryRepository
 import com.hyper.fonts.data.ImportedFontRecord
 import com.hyper.fonts.instancer.MetricsCalibrationResult
 import com.hyper.fonts.instancer.StaticInstanceResult
+import com.hyper.fonts.scheme.OverrideTargetPreset
 import com.hyper.fonts.scheme.WeightMappingConfig
 import com.hyper.fonts.sfnt.BlockCoverage
 import com.hyper.fonts.sfnt.DeployabilityStatus
@@ -130,7 +131,7 @@ fun FontPreviewScreen(
     deploySheetOpen: Boolean,
     onDeploySheetOpenChange: (Boolean) -> Unit,
     onRefreshStatus: () -> Unit,
-    onPublishScheme: (ParsedFontFile, File, Int, WeightMappingConfig, DeviceModuleSnapshot) -> Unit,
+    onPublishScheme: (ParsedFontFile, File, Int, WeightMappingConfig, DeviceModuleSnapshot, OverrideTargetPreset) -> Unit,
     onRecordBaseline: () -> Unit,
     onCancelPending: () -> Unit,
     onRequestReboot: () -> Unit,

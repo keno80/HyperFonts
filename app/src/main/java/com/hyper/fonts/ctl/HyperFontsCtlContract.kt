@@ -9,6 +9,9 @@ object HyperFontsCtlContract {
     const val BASELINE_XML_HYPER_FONTS = "/data/adb/hyperfonts/baseline_xml/hyper_fonts.xml"
     const val BASELINE_XML_HYPER_FONT_FALLBACK = "/data/adb/hyperfonts/baseline_xml/hyper_font_fallback.xml"
     const val TARGET_MISANS_VF = "system/product/fonts/MiSansVF.ttf"
+    const val TARGET_MISANS_TC_VF = "system/product/fonts/MiSansTCVF.ttf"
+    const val TARGET_MISANS_JP_VF = "system/product/fonts/MiSansJapaneseVF.ttf"
+    const val TARGET_MISANS_LATIN_VF = "system/product/fonts/MiSansLatinVF.ttf"
     const val TARGET_HYPER_FONTS_XML = "system/system_ext/etc/hyper_fonts.xml"
     const val TARGET_HYPER_FONT_FALLBACK_XML = "system/system_ext/etc/hyper_font_fallback.xml"
     /** Fixed command for explicit user-confirmed manual reboot; never concatenate external arguments. */
@@ -38,6 +41,14 @@ object HyperFontsCtlContract {
     }
 
     fun isValidSha256(hex: String): Boolean = SHA256_REGEX.matches(hex)
+
+    /** Maps a whitelisted module target path to its on-device runtime path; unknown prefixes return null. */
+    fun targetToRuntimePath(target: String): String? = when {
+        target.startsWith("system/product/") -> "/product/" + target.removePrefix("system/product/")
+        target.startsWith("system/system_ext/") -> "/system_ext/" + target.removePrefix("system/system_ext/")
+        target.startsWith("system/fonts/") -> "/system/fonts/" + target.removePrefix("system/fonts/")
+        else -> null
+    }
 
     /** Absolute, single-quote-safe path: no whitespace, control chars, shell metacharacters, or '..'. */
     fun isValidSourcePath(path: String): Boolean {

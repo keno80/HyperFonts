@@ -33,6 +33,7 @@ import com.hyper.fonts.instancer.OnDeviceMetricsCalibrator
 import com.hyper.fonts.instancer.StaticInstanceRequest
 import com.hyper.fonts.instancer.StaticInstanceResult
 import com.hyper.fonts.scheme.FontSchemePublisher
+import com.hyper.fonts.scheme.OverrideTargetPreset
 import com.hyper.fonts.scheme.RebootVerifyResult
 import com.hyper.fonts.scheme.WeightMappingConfig
 import com.hyper.fonts.scheme.readNonRootFontDigest
@@ -196,6 +197,7 @@ fun HyperFontsApp() {
         faceIndex: Int,
         mappingConfig: WeightMappingConfig,
         snapshot: DeviceModuleSnapshot,
+        targetPreset: OverrideTargetPreset,
     ) {
         runModuleAction(
             showSuccessFeedback = false,
@@ -208,6 +210,7 @@ fun HyperFontsApp() {
                 mappingConfig = mappingConfig,
                 snapshot = snapshot,
                 workDir = stagingWorkDir,
+                targetPreset = targetPreset,
             )
             if (result.success) deploySheetOpen = false
             ModuleActionOutcome(
