@@ -136,7 +136,11 @@ internal object SyntheticFontBuilder {
     }.copyOfRange(0, truncateTo.coerceIn(0, 96))
 
     /** head table with valid unitsPerEm at offset 18 and checkSumAdjustment at offset 8. */
-    fun headTable(unitsPerEm: Int, checkSumAdjustment: Long = 0): ByteArray = bytes {
+    fun headTable(
+        unitsPerEm: Int,
+        checkSumAdjustment: Long = 0,
+        indexToLocFormat: Int = 0,
+    ): ByteArray = bytes {
         writeU32(0x00010000L) // version
         writeU32(0x00010000L) // fontRevision
         writeU32(checkSumAdjustment)
@@ -148,8 +152,33 @@ internal object SyntheticFontBuilder {
         writeU16(0) // macStyle
         writeU16(8) // lowestRecPPEM
         writeU16(2) // fontDirectionHint
-        writeU16(0) // indexToLocFormat
+        writeU16(indexToLocFormat)
         writeU16(0) // glyphDataFormat
+    }
+
+    /** Builds matching `loca` and `glyf` tables; each glyph is (numberOfContours, yMin, yMax) or null for empty. */
+    fun locaAndGlyfTables(
+        glyphs: List<Triple<Int, Int, Int>?>,
+        longFormat: Boolean = false,
+    ): Pair<ByteArray, ByteArray> {
+        val glyfOut = ByteArrayOutputStream()
+        val offsets = mutableListOf<Int>()
+        for (glyph in glyphs) {
+            offsets.add(glyfOut.size())
+            if (glyph != null) {
+                glyfOut.writeU16(glyph.first and 0xFFFF)
+                glyfOut.writeU16(0) // xMin
+                glyfOut.writeU16(glyph.second and 0xFFFF) // yMin
+                glyfOut.writeU16(0) // xMax
+                glyfOut.writeU16(glyph.third and 0xFFFF) // yMax
+            }
+        }
+        offsets.add(glyfOut.size())
+        val locaOut = ByteArrayOutputStream()
+        for (offset in offsets) {
+            if (longFormat) locaOut.writeU32(offset.toLong()) else locaOut.writeU16(offset / 2)
+        }
+        return locaOut.toByteArray() to glyfOut.toByteArray()
     }
 
     /** hhea table with ascender/descender/lineGap int16 fields at offsets 4/6/8. */
@@ -200,7 +229,10 @@ internal object SyntheticFontBuilder {
         }
     }
 
-    fun cmapFormat4(segments: List<Pair<Int, Int>>): ByteArray = bytes {
+    fun cmapFormat4(
+        segments: List<Pair<Int, Int>>,
+        idDeltas: List<Int>? = null,
+    ): ByteArray = bytes {
         val all = segments + (0xFFFF to 0xFFFF)
         val segCount = all.size
         writeU16(4)
@@ -213,7 +245,10 @@ internal object SyntheticFontBuilder {
         for ((_, end) in all) writeU16(end)
         writeU16(0)
         for ((start, _) in all) writeU16(start)
-        for ((start, _) in all) writeU16((1 - start) and 0xFFFF)
+        for (i in all.indices) {
+            val delta = idDeltas?.getOrNull(i) ?: (1 - all[i].first)
+            writeU16(delta and 0xFFFF)
+        }
         repeat(segCount) { writeU16(0) }
     }
 

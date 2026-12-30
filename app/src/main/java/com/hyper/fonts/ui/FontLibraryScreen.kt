@@ -61,6 +61,22 @@ data class ImportFeedback(val kind: ImportFeedbackKind, val message: String)
 internal fun displayNameOf(record: ImportedFontRecord): String =
     record.chineseFamilyName ?: record.familyName ?: record.originalDisplayName
 
+/** Matches derived-name suffixes produced by OnDeviceMetricsCalibrator and StaticInstanceNaming. */
+private val DERIVED_NAME_SUFFIX = Regex(
+    "(?:[-_ ])((?:基线[+-]?\\d+(?:\\.\\d+)?%|" +
+        "(?:f|face)\\d+(?:-[A-Za-z]{3,4}[\\d.]+)*|" +
+        "wght[\\d.]+(?:-[A-Za-z]{3,4}[\\d.]+)*))$",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Adds the calibration/static-instance suffix when the internal family name hides it. */
+internal fun detailTitleOf(record: ImportedFontRecord): String {
+    val base = displayNameOf(record)
+    val stem = record.originalDisplayName.replace(Regex("(?i)\\.(ttf|otf|ttc)$"), "")
+    val suffix = DERIVED_NAME_SUFFIX.find(stem)?.groupValues?.getOrNull(1) ?: return base
+    return if (base.contains(suffix)) base else "$base · $suffix"
+}
+
 /** Stably moves fonts matching the current active/device font to the top of the library list. */
 internal fun sortFontsWithActiveFirst(
     fonts: List<ImportedFontRecord>,

@@ -47,9 +47,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val CALIBRATION_PRESETS = listOf(
     "重置 0%" to 0f,
-    "轻度 +2.5%" to 2.5f,
-    "常用 +4.3%（MiSans 参考）" to 4.3f,
-    "重度 +6.0%" to 6.0f,
+    "-2.0% 下移" to -2.0f,
+    "+2.0% 上移" to 2.0f,
+    "+4.0% 上移" to 4.0f,
 )
 
 /** Vertical baseline calibration tab content: live visual preview, offline generation and metrics info. */
@@ -94,6 +94,22 @@ internal fun BaselineCalibrationSection(
             deltaUpm > 0 -> "上移"
             deltaUpm < 0 -> "下移"
             else -> "未偏移"
+        }
+        val cjkOffset = metrics.cjkOffsetPercent
+        val digitOffset = metrics.digitOffsetPercent
+        val recommended = metrics.recommendedShiftEmPercent
+        val offsetsLabel = "汉字 ${cjkOffset?.let(::formatShiftPercent) ?: "未知"} · " +
+            "数字 ${digitOffset?.let(::formatShiftPercent) ?: "未知"}"
+        val diagnosis = when {
+            recommended == null -> "未检测到可采样的 glyf 轮廓，请根据上方预览手动观察并调节。"
+            metrics.isNearlyCentered -> "当前字形已基本居中（$offsetsLabel），通常无需校准"
+            recommended > 0 -> "检测到字形偏低（$offsetsLabel），建议上移 ${formatShiftPercent(recommended)}"
+            else -> "检测到字形偏高（$offsetsLabel），建议下移 ${formatShiftPercent(recommended)}"
+        }
+        val presets = if (recommended != null && !metrics.isNearlyCentered) {
+            listOf("推荐 ${formatShiftPercent(recommended)}" to recommended) + CALIBRATION_PRESETS
+        } else {
+            CALIBRATION_PRESETS
         }
 
         Card(modifier = Modifier.sectionCard(), insideMargin = PaddingValues(16.dp)) {
@@ -142,6 +158,12 @@ internal fun BaselineCalibrationSection(
             }
             Spacer(Modifier.height(4.dp))
             Text(
+                text = "自动诊断：$diagnosis",
+                fontSize = 12.sp,
+                color = colors.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
                 text = "预计 deltaUpm = $deltaUpm · $direction" +
                     (if (shiftEmPercent == 0f) "（拖动滑块或选择预设开始校准）" else ""),
                 fontSize = 12.sp,
@@ -160,7 +182,7 @@ internal fun BaselineCalibrationSection(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                CALIBRATION_PRESETS.forEach { (label, value) ->
+                presets.forEach { (label, value) ->
                     val selected = shiftEmPercent == value
                     TextButton(
                         text = label,
@@ -274,6 +296,26 @@ internal fun BaselineCalibrationSection(
             LabelValueRow("sTypoDescender", metrics.os2TypoDescender?.toString() ?: "未知")
             LabelValueRow("usWinAscent", metrics.os2WinAscent?.toString() ?: "未知")
             LabelValueRow("usWinDescent", metrics.os2WinDescent?.toString() ?: "未知")
+            if (metrics.cjkGlyphCenterUpm != null || metrics.digitGlyphCenterUpm != null ||
+                cjkOffset != null || digitOffset != null
+            ) {
+                HorizontalDivider()
+                Text(
+                    "glyf 轮廓中心（采样）",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurfaceVariantSummary,
+                )
+                metrics.cjkGlyphCenterUpm?.let {
+                    LabelValueRow("汉字轮廓中心", String.format(Locale.US, "%+.1f", it))
+                }
+                metrics.digitGlyphCenterUpm?.let {
+                    LabelValueRow("数字轮廓中心", String.format(Locale.US, "%+.1f", it))
+                }
+                cjkOffset?.let { LabelValueRow("汉字相对 hhea 偏移", formatShiftPercent(it)) }
+                digitOffset?.let { LabelValueRow("数字相对 hhea 偏移", formatShiftPercent(it)) }
+                recommended?.let { LabelValueRow("推荐校准值", formatShiftPercent(it)) }
+            }
         }
     }
 }

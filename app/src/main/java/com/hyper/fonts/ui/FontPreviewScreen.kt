@@ -117,7 +117,7 @@ private val PREVIEW_SPECIMEN_SECTIONS = listOf(
 )
 private val PREVIEW_MODES = listOf("综合样张", "生僻字")
 private const val RARE_CHARS_PREVIEW_TEXT = "𠮷 𪚥 𠀀 龘 靐 齉 麤\nCJK 扩展 A / B · 生僻字覆盖诊断"
-private val DETAIL_TABS = listOf("粗细调节", "基线校准", "字符覆盖", "文件信息")
+private val DETAIL_TABS = listOf("粗细", "基线", "覆盖", "信息")
 private const val DEFAULT_PREVIEW_SIZE = 15f
 
 @Composable
@@ -761,7 +761,7 @@ fun FontPreviewScreen(
             SchemePublishSection(
                 parsedFile = parsed,
                 fontFile = repository.store.fontFileFor(record),
-                displayName = displayNameOf(record),
+                displayName = detailTitleOf(record),
                 faceIndex = faceIndex,
                 mappingConfig = mappingConfig,
                 statusSnapshot = statusSnapshot,

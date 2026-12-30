@@ -481,7 +481,7 @@ fun HyperFontsApp() {
                 val currentPreview = previewRecord
                 when {
                     currentPreview != null -> SmallTopAppBar(
-                        title = displayNameOf(currentPreview),
+                        title = detailTitleOf(currentPreview),
                         navigationIcon = {
                             IconButton(onClick = {
                                 actionFeedback = null

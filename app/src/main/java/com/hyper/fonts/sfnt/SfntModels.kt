@@ -1,6 +1,8 @@
 package com.hyper.fonts.sfnt
 
+import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class FontContainerType { TTF, OTF, TTC }
 
@@ -86,7 +88,7 @@ data class SampleCoverage(
     val coverageRatio: Double get() = if (totalUnique > 0) supportedCount.toDouble() / totalUnique.toDouble() else 1.0
 }
 
-/** Vertical metrics parsed from `head`, `hhea` and `OS/2` tables. */
+/** Vertical metrics parsed from `head`, `hhea`, `OS/2` and sampled `glyf` outlines. */
 data class VerticalMetrics(
     val unitsPerEm: Int,
     val hheaAscender: Int? = null,
@@ -98,6 +100,8 @@ data class VerticalMetrics(
     val os2WinAscent: Int? = null,
     val os2WinDescent: Int? = null,
     val os2FsSelection: Int? = null,
+    val cjkGlyphCenterUpm: Float? = null,
+    val digitGlyphCenterUpm: Float? = null,
 ) {
     val useTypoMetrics: Boolean get() = os2FsSelection != null && (os2FsSelection and (1 shl 7)) != 0
 
@@ -119,6 +123,38 @@ data class VerticalMetrics(
     val typoLineBoxCenterRatio: Float?
         get() = if (unitsPerEm > 0 && os2TypoAscender != null && os2TypoDescender != null) {
             (os2TypoAscender.toFloat() + os2TypoDescender.toFloat()) / 2f / unitsPerEm.toFloat()
+        } else {
+            null
+        }
+
+    /** Positive means the glyph outline sits below the hhea line box center (needs positive upward shift). */
+    val cjkOffsetPercent: Float?
+        get() = offsetPercentOf(cjkGlyphCenterUpm)
+
+    val digitOffsetPercent: Float?
+        get() = offsetPercentOf(digitGlyphCenterUpm)
+
+    /** Calibration percent derived from real glyph centers; calibrated against stock MiSansVF digits. */
+    val recommendedShiftEmPercent: Float?
+        get() {
+            val cjk = cjkOffsetPercent
+            val digit = digitOffsetPercent
+            val raw = when {
+                cjk != null && digit != null -> (cjk + (digit - 1.0f)) / 2f
+                cjk != null -> cjk
+                digit != null -> digit - 1.0f
+                else -> return null
+            }
+            return ((raw * 10f).roundToInt() / 10f).coerceIn(-15.0f, 15.0f)
+        }
+
+    val isNearlyCentered: Boolean
+        get() = recommendedShiftEmPercent?.let { abs(it) <= 0.8f } ?: false
+
+    private fun offsetPercentOf(glyphCenterUpm: Float?): Float? =
+        if (unitsPerEm > 0 && hheaAscender != null && hheaDescender != null && glyphCenterUpm != null) {
+            ((hheaAscender.toFloat() + hheaDescender.toFloat()) / 2f - glyphCenterUpm) /
+                unitsPerEm.toFloat() * 100f
         } else {
             null
         }

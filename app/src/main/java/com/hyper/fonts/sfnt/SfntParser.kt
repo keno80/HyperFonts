@@ -21,6 +21,10 @@ object SfntParser {
     private const val MAX_FVAR_INSTANCES = 4_096
     private const val MAX_TABLE_BYTES = 64L * 1024L * 1024L
 
+    private const val CJK_CENTER_SAMPLE = "正在使用立即应用默认字体中英混排"
+    private const val DIGIT_CENTER_SAMPLE = "0123456789"
+    private const val GLYF_HEADER_BYTES = 10
+
     private val WIN_LANG_SCORE = mapOf(
         0x0409 to 0, 0x0809 to 1, 0x0804 to 2,
         0x0404 to 3, 0x0C04 to 4, 0x1004 to 5,
@@ -219,6 +223,30 @@ object SfntParser {
             }
         }
 
+        var cmapBytes: ByteArray? = null
+        tables["cmap"]?.let { entry ->
+            try {
+                cmapBytes = readTable(source, entry)
+            } catch (e: SfntParseException) {
+                warnings.add("cmap 表解析失败: ${e.message}")
+            }
+        }
+        val cmap = try {
+            cmapBytes?.let { parseCmapTable(it) } ?: CmapCoverage()
+        } catch (e: SfntParseException) {
+            warnings.add("cmap 表解析失败: ${e.message}")
+            CmapCoverage()
+        }
+        if (cmap.ranges.isEmpty()) warnings.add("缺少有效的 cmap 字符映射")
+
+        val glyphCenters = if (unitsPerEm != null &&
+            (sfntVersion == "00010000" || sfntVersion == "74727565")
+        ) {
+            sampleGlyphCenters(source, tables, cmapBytes)
+        } else {
+            null
+        }
+
         val verticalMetrics = unitsPerEm?.let { upm ->
             if (hheaAscender != null || os2TypoAscender != null || os2WinAscent != null || os2FsSelection != null) {
                 VerticalMetrics(
@@ -232,6 +260,8 @@ object SfntParser {
                     os2WinAscent = os2WinAscent,
                     os2WinDescent = os2WinDescent,
                     os2FsSelection = os2FsSelection,
+                    cjkGlyphCenterUpm = glyphCenters?.first,
+                    digitGlyphCenterUpm = glyphCenters?.second,
                 )
             } else {
                 null
@@ -249,16 +279,6 @@ object SfntParser {
                 warnings.add("fvar 表解析失败: ${e.message}")
             }
         }
-
-        var cmap = CmapCoverage()
-        tables["cmap"]?.let { entry ->
-            try {
-                cmap = parseCmapTable(readTable(source, entry))
-            } catch (e: SfntParseException) {
-                warnings.add("cmap 表解析失败: ${e.message}")
-            }
-        }
-        if (cmap.ranges.isEmpty()) warnings.add("缺少有效的 cmap 字符映射")
 
         return FontFaceInfo(
             index = index,
@@ -285,6 +305,188 @@ object SfntParser {
 
     private fun readTable(source: FontBinarySource, entry: TableEntry): ByteArray =
         if (entry.length == 0) ByteArray(0) else source.readBytes(entry.offset, entry.length)
+
+    /**
+     * Reads real `glyf` bbox centers with minimal I/O: only the 10-byte glyph header of each
+     * sampled code point is fetched from [source] via [loca]; the whole `glyf` table is never loaded.
+     */
+    private fun sampleGlyphCenters(
+        source: FontBinarySource,
+        tables: Map<String, TableEntry>,
+        cmapData: ByteArray?,
+    ): Pair<Float?, Float?>? {
+        val head = tables["head"] ?: return null
+        val loca = tables["loca"] ?: return null
+        val glyf = tables["glyf"] ?: return null
+        val cmap = cmapData ?: return null
+        if (head.length < 52) return null
+        val subtable = selectUnicodeCmapSubtable(cmap) ?: return null
+        return try {
+            val indexToLocFormat = u16At(source.readBytes(head.offset + 50L, 2), 0)
+            if (indexToLocFormat != 0 && indexToLocFormat != 1) return null
+            val locaData = readTable(source, loca)
+            val offsetSize = if (indexToLocFormat == 0) 2 else 4
+            val entryCount = locaData.size / offsetSize
+            if (entryCount < 2) return null
+
+            fun glyphHeaderOffset(glyphId: Int): Long? {
+                val next = glyphId + 1
+                if (glyphId <= 0 || next >= entryCount) return null
+                val start: Long
+                val end: Long
+                if (indexToLocFormat == 0) {
+                    val p = glyphId * 2
+                    start = u16At(locaData, p).toLong() * 2L
+                    end = u16At(locaData, p + 2).toLong() * 2L
+                } else {
+                    val p = glyphId * 4
+                    start = u32At(locaData, p)
+                    end = u32At(locaData, p + 4)
+                }
+                if (end < start || end - start < GLYF_HEADER_BYTES || end > glyf.length.toLong()) return null
+                return glyf.offset + start
+            }
+
+            fun averageCenter(text: String): Float? {
+                var sum = 0f
+                var count = 0
+                text.codePoints().forEach { cp ->
+                    val glyphId = lookupGlyphId(cmap, subtable, cp) ?: return@forEach
+                    val glyphOffset = glyphHeaderOffset(glyphId) ?: return@forEach
+                    val header = source.readBytes(glyphOffset, GLYF_HEADER_BYTES)
+                    val numberOfContours = u16At(header, 0)
+                    val yMin = u16At(header, 4).toShort().toInt()
+                    val yMax = u16At(header, 8).toShort().toInt()
+                    if (numberOfContours != 0 && yMax > yMin) {
+                        sum += (yMin + yMax) / 2f
+                        count++
+                    }
+                }
+                return if (count > 0) sum / count.toFloat() else null
+            }
+            averageCenter(CJK_CENTER_SAMPLE) to averageCenter(DIGIT_CENTER_SAMPLE)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Prefers the same Unicode subtable family used by [parseCmapTable] (Format 12 over Format 4). */
+    private fun selectUnicodeCmapSubtable(data: ByteArray): Pair<Int, Int>? {
+        val reader = TableReader(data)
+        val numTables = reader.u16(2)
+        if (numTables > MAX_CMAP_SUBTABLES) return null
+        var bestScore = -1
+        var bestFormat = -1
+        var bestOffset = -1
+        for (i in 0 until numTables) {
+            val pos = 4 + 8 * i
+            val platformId = reader.u16(pos)
+            val encodingId = reader.u16(pos + 2)
+            val subOffsetLong = reader.u32(pos + 4)
+            if (subOffsetLong + 2L > reader.size || subOffsetLong > Int.MAX_VALUE) continue
+            val subOffset = subOffsetLong.toInt()
+            val format = try {
+                reader.u16(subOffset)
+            } catch (_: SfntParseException) {
+                continue
+            }
+            if (format != 4 && format != 12) continue
+            val unicode = when (platformId) {
+                3 -> encodingId == 1 || encodingId == 10
+                0 -> true
+                else -> false
+            }
+            if (!unicode) continue
+            val score = (if (platformId == 3) 100 else 50) +
+                (if (encodingId == 10) 20 else if (encodingId == 1) 10 else 0) + format
+            if (score > bestScore) {
+                bestScore = score
+                bestFormat = format
+                bestOffset = subOffset
+            }
+        }
+        return if (bestFormat > 0) bestFormat to bestOffset else null
+    }
+
+    private fun lookupGlyphId(cmapData: ByteArray, subtable: Pair<Int, Int>, codePoint: Int): Int? {
+        val reader = TableReader(cmapData)
+        val (format, offset) = subtable
+        return try {
+            when (format) {
+                4 -> glyphIdFromFormat4(reader, offset, codePoint)
+                12 -> glyphIdFromFormat12(reader, offset, codePoint)
+                else -> null
+            }
+        } catch (_: SfntParseException) {
+            null
+        }
+    }
+
+    private fun glyphIdFromFormat4(reader: TableReader, offset: Int, codePoint: Int): Int? {
+        if (codePoint > 0xFFFF) return null
+        val segCountX2 = reader.u16(offset + 6)
+        if (segCountX2 == 0 || segCountX2 % 2 != 0 || segCountX2 / 2 > MAX_CMAP_SEGMENTS) return null
+        val segCount = segCountX2 / 2
+        val endCodesPos = offset + 14
+        val startCodesPos = endCodesPos + 2 * segCount + 2
+        val idDeltasPos = startCodesPos + 2 * segCount
+        val idRangeOffsetsPos = idDeltasPos + 2 * segCount
+        var low = 0
+        var high = segCount - 1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val end = reader.u16(endCodesPos + 2 * mid)
+            if (codePoint > end) {
+                low = mid + 1
+            } else {
+                val start = reader.u16(startCodesPos + 2 * mid)
+                if (codePoint < start) {
+                    high = mid - 1
+                } else {
+                    val delta = reader.s16(idDeltasPos + 2 * mid).toInt()
+                    val roPos = idRangeOffsetsPos + 2 * mid
+                    val ro = reader.u16(roPos)
+                    val raw = if (ro == 0) {
+                        (codePoint + delta) and 0xFFFF
+                    } else {
+                        val gid = reader.u16(roPos + ro + 2 * (codePoint - start))
+                        if (gid == 0) 0 else (gid + delta) and 0xFFFF
+                    }
+                    return if (raw == 0) null else raw
+                }
+            }
+        }
+        return null
+    }
+
+    private fun glyphIdFromFormat12(reader: TableReader, offset: Int, codePoint: Int): Int? {
+        val numGroups = reader.u32(offset + 12)
+        if (numGroups > MAX_CMAP_GROUPS) return null
+        var low = 0L
+        var high = numGroups - 1L
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val pos = offset + 16 + 12 * mid.toInt()
+            val start = reader.u32(pos)
+            val end = reader.u32(pos + 4)
+            when {
+                codePoint < start -> high = mid - 1
+                codePoint > end -> low = mid + 1
+                else -> {
+                    val glyphId = reader.u32(pos + 8) + (codePoint - start)
+                    return if (glyphId > 0 && glyphId <= Int.MAX_VALUE) glyphId.toInt() else null
+                }
+            }
+        }
+        return null
+    }
+
+    private fun u16At(data: ByteArray, offset: Int): Int =
+        ((data[offset].toInt() and 0xFF) shl 8) or (data[offset + 1].toInt() and 0xFF)
+
+    private fun u32At(data: ByteArray, offset: Int): Long =
+        ((data[offset].toLong() and 0xFF) shl 24) or ((data[offset + 1].toLong() and 0xFF) shl 16) or
+            ((data[offset + 2].toLong() and 0xFF) shl 8) or (data[offset + 3].toLong() and 0xFF)
 
     private fun parseNameTable(data: ByteArray): List<NameRecord> {
         val reader = TableReader(data)

@@ -73,4 +73,48 @@ class FontLibrarySortTest {
             sortFontsWithActiveFirst(fonts, shaOf("b"), null).map { it.id },
         )
     }
+
+    private fun namedFont(
+        displayName: String?,
+        chineseName: String?,
+        originalDisplayName: String,
+    ) = font("derived").copy(
+        fileName = originalDisplayName,
+        originalDisplayName = originalDisplayName,
+        familyName = displayName,
+        chineseFamilyName = chineseName,
+    )
+
+    @Test
+    fun detailTitleOfDistinguishesDerivedFontsFromOriginals() {
+        assertEquals(
+            "蕾拉m",
+            detailTitleOf(namedFont("蕾拉m", null, "蕾拉m.ttf")),
+        )
+        assertEquals(
+            "蕾拉m · 基线+4.3%",
+            detailTitleOf(namedFont("蕾拉m", null, "蕾拉m-基线+4.3%.ttf")),
+        )
+        assertEquals(
+            "蕾拉m · 基线-2.0%",
+            detailTitleOf(namedFont("蕾拉m", null, "蕾拉m-基线-2.0%.ttf")),
+        )
+        assertEquals(
+            "MiSans VF · wght250",
+            detailTitleOf(namedFont("MiSans VF", null, "MiSans VF-wght250.ttf")),
+        )
+        assertEquals(
+            "MiSans VF · f1-wght400",
+            detailTitleOf(namedFont("MiSans VF", null, "MiSans VF-f1-wght400.ttf")),
+        )
+        assertEquals(
+            "蕾拉m · 基线-2.0%",
+            detailTitleOf(namedFont(null, "蕾拉m", "蕾拉m-基线-2.0%.ttf")),
+        )
+        // Already has the suffix in its family name: do not duplicate it.
+        assertEquals(
+            "蕾拉m-基线-2.0%",
+            detailTitleOf(namedFont("蕾拉m-基线-2.0%", null, "蕾拉m-基线-2.0%.ttf")),
+        )
+    }
 }

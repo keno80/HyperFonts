@@ -112,4 +112,123 @@ class SfntVerticalMetricsTest {
         assertNull(parsed.faces.single().verticalMetrics)
         assertTrue(parsed.faces.single().warnings.any { it.contains("head 表缺失") })
     }
+
+    private fun fontWithGlyphCenters(
+        cjkCenterUpm: Int,
+        digitCenterUpm: Int,
+        indexToLocFormat: Int = 0,
+        sfntVersionHex: String = "00010000",
+        format4: Boolean = false,
+    ): ByteArray {
+        val cjkCodePoints = CJK_SAMPLE.codePoints().toArray().distinct().sorted()
+        val digitCodePoints = DIGIT_SAMPLE.codePoints().toArray().distinct().sorted()
+        val glyphIds = LinkedHashMap<Int, Int>()
+        val bboxes = MutableList<Triple<Int, Int, Int>?>(1 + digitCodePoints.size + cjkCodePoints.size) { null }
+        digitCodePoints.forEachIndexed { index, cp ->
+            val gid = 1 + index
+            glyphIds[cp] = gid
+            bboxes[gid] = Triple(1, digitCenterUpm - 400, digitCenterUpm + 400)
+        }
+        cjkCodePoints.forEachIndexed { index, cp ->
+            val gid = 1 + digitCodePoints.size + index
+            glyphIds[cp] = gid
+            bboxes[gid] = Triple(1, cjkCenterUpm - 400, cjkCenterUpm + 400)
+        }
+        val (loca, glyf) = SyntheticFontBuilder.locaAndGlyfTables(
+            bboxes,
+            longFormat = indexToLocFormat == 1,
+        )
+        val sortedCodePoints = glyphIds.keys.sorted()
+        val cmapSubtable = if (format4) {
+            4 to SyntheticFontBuilder.cmapFormat4(
+                segments = sortedCodePoints.map { it to it },
+                idDeltas = sortedCodePoints.map { (glyphIds[it] ?: 0) - it },
+            )
+        } else {
+            12 to SyntheticFontBuilder.cmapFormat12(
+                sortedCodePoints.map { cp -> Triple(cp, cp, glyphIds[cp] ?: 0) },
+            )
+        }
+        return SyntheticFontBuilder.buildSingle(
+            sfntVersionHex = sfntVersionHex,
+            cmapSubtables = listOf(cmapSubtable),
+            extraTables = mapOf(
+                "head" to SyntheticFontBuilder.headTable(1000, indexToLocFormat = indexToLocFormat),
+                "hhea" to SyntheticFontBuilder.hheaTable(800, -200),
+                "loca" to loca,
+                "glyf" to glyf,
+            ),
+        )
+    }
+
+    private companion object {
+        const val CJK_SAMPLE = "正在使用立即应用默认字体中英混排"
+        const val DIGIT_SAMPLE = "0123456789"
+    }
+
+    @Test
+    fun samplesGlyfCentersAndRecommendsCalibrationForCenteredSinkingAndHighFonts() {
+        // hheaCenter = (800 - 200) / 2 = 300 upm.
+        val centered = SfntParser.parseBytes(fontWithGlyphCenters(300, 290)).faces.single().verticalMetrics!!
+        assertEquals(300f, centered.cjkGlyphCenterUpm!!, 0.001f)
+        assertEquals(290f, centered.digitGlyphCenterUpm!!, 0.001f)
+        assertEquals(0f, centered.cjkOffsetPercent!!, 0.001f)
+        assertEquals(1f, centered.digitOffsetPercent!!, 0.001f)
+        assertEquals(0f, centered.recommendedShiftEmPercent!!, 0.001f)
+        assertTrue(centered.isNearlyCentered)
+
+        // Outline sits below hhea center (MiSansVF stock baseline): positive upward shift.
+        val sinking = SfntParser.parseBytes(fontWithGlyphCenters(257, 257)).faces.single().verticalMetrics!!
+        assertEquals(4.3f, sinking.cjkOffsetPercent!!, 0.01f)
+        assertEquals(4.3f, sinking.digitOffsetPercent!!, 0.01f)
+        assertEquals(3.8f, sinking.recommendedShiftEmPercent!!, 0.01f)
+        assertFalse(sinking.isNearlyCentered)
+
+        // Outline sits above hhea center (e.g. 蕾拉m): negative downward shift.
+        val high = SfntParser.parseBytes(fontWithGlyphCenters(311, 319)).faces.single().verticalMetrics!!
+        assertEquals(-1.1f, high.cjkOffsetPercent!!, 0.01f)
+        assertEquals(-1.9f, high.digitOffsetPercent!!, 0.01f)
+        assertEquals(-2.0f, high.recommendedShiftEmPercent!!, 0.01f)
+        assertFalse(high.isNearlyCentered)
+    }
+
+    @Test
+    fun samplesGlyphCentersWithLongLocaAndFormat4Cmap() {
+        val longLoca = SfntParser.parseBytes(fontWithGlyphCenters(257, 257, indexToLocFormat = 1))
+            .faces.single().verticalMetrics!!
+        assertEquals(3.8f, longLoca.recommendedShiftEmPercent!!, 0.01f)
+
+        val format4 = SfntParser.parseBytes(fontWithGlyphCenters(311, 319, format4 = true))
+            .faces.single().verticalMetrics!!
+        assertEquals(311f, format4.cjkGlyphCenterUpm!!, 0.001f)
+        assertEquals(319f, format4.digitGlyphCenterUpm!!, 0.001f)
+        assertEquals(-2.0f, format4.recommendedShiftEmPercent!!, 0.01f)
+    }
+
+    @Test
+    fun missingOrUnsupportedGlyfDataReturnsNullCentersSafely() {
+        val noGlyf = SfntParser.parseBytes(fontWithMetrics()).faces.single().verticalMetrics!!
+        assertNull(noGlyf.cjkGlyphCenterUpm)
+        assertNull(noGlyf.digitGlyphCenterUpm)
+        assertNull(noGlyf.cjkOffsetPercent)
+        assertNull(noGlyf.digitOffsetPercent)
+        assertNull(noGlyf.recommendedShiftEmPercent)
+        assertFalse(noGlyf.isNearlyCentered)
+
+        val otf = SfntParser.parseBytes(fontWithGlyphCenters(257, 257, sfntVersionHex = "4F54544F"))
+            .faces.single().verticalMetrics!!
+        assertNull(otf.cjkGlyphCenterUpm)
+        assertNull(otf.recommendedShiftEmPercent)
+
+        val shortHead = SyntheticFontBuilder.buildSingle(
+            extraTables = mapOf(
+                "head" to ByteArray(50),
+                "hhea" to SyntheticFontBuilder.hheaTable(800, -200),
+                "loca" to ByteArray(4),
+                "glyf" to ByteArray(10),
+            ),
+        )
+        val truncated = SfntParser.parseBytes(shortHead).faces.single().verticalMetrics
+        assertNull(truncated)
+    }
 }
