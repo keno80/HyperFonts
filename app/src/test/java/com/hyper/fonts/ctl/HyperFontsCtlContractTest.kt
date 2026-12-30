@@ -27,6 +27,7 @@ class HyperFontsCtlContractTest {
         for (valid in listOf(
             "system/fonts/MiSansVF.ttf",
             "system/product/fonts/MiSansVF.ttf",
+            "system/product/fonts/MiSansKoreanVF.ttf",
             "system/system_ext/etc/hyper_fonts.xml",
             "system/fonts/.hyperfonts_m1_canary",
         )) {
@@ -195,6 +196,7 @@ class HyperFontsCtlContractTest {
             HyperFontsCtlContract.BASELINE_XML_HYPER_FONT_FALLBACK,
         )
         assertEquals("system/product/fonts/MiSansVF.ttf", HyperFontsCtlContract.TARGET_MISANS_VF)
+        assertEquals("system/product/fonts/MiSansKoreanVF.ttf", HyperFontsCtlContract.TARGET_MISANS_KR_VF)
         assertEquals("system/system_ext/etc/hyper_fonts.xml", HyperFontsCtlContract.TARGET_HYPER_FONTS_XML)
         assertEquals("system/system_ext/etc/hyper_font_fallback.xml", HyperFontsCtlContract.TARGET_HYPER_FONT_FALLBACK_XML)
     }

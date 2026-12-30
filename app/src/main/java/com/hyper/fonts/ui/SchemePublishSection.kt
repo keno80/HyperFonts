@@ -519,7 +519,7 @@ fun SchemePublishSection(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "可缓解 Google Play 等应用简繁混杂；仅覆盖设备已存在的 MiSans*VF.ttf，不触碰 NotoSansCJK.ttc",
+            text = "可缓解 Google Play / Instagram 等应用简繁及中韩汉字混杂；仅覆盖设备已存在的 MiSans*VF.ttf，不触碰 NotoSansCJK.ttc",
             fontSize = 12.sp,
             color = colors.onSurfaceVariantSummary,
         )

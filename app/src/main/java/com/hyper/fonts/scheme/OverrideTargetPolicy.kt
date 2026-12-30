@@ -27,6 +27,12 @@ enum class FontOverrideTarget(
         fileName = "MiSansJapaneseVF.ttf",
         displayLabel = "日文汉字",
     ),
+    MISANS_KR(
+        targetPath = HyperFontsCtlContract.TARGET_MISANS_KR_VF,
+        runtimePath = "/product/fonts/MiSansKoreanVF.ttf",
+        fileName = "MiSansKoreanVF.ttf",
+        displayLabel = "韩文汉字",
+    ),
     MISANS_LATIN(
         targetPath = HyperFontsCtlContract.TARGET_MISANS_LATIN_VF,
         runtimePath = "/product/fonts/MiSansLatinVF.ttf",
@@ -41,8 +47,13 @@ enum class OverrideTargetPreset(
 ) {
     SINGLE_SC("仅主字体", listOf(FontOverrideTarget.MISANS_SC)),
     CJK_LINKED(
-        "简繁日联动（推荐）",
-        listOf(FontOverrideTarget.MISANS_SC, FontOverrideTarget.MISANS_TC, FontOverrideTarget.MISANS_JP),
+        "简繁日韩联动（推荐）",
+        listOf(
+            FontOverrideTarget.MISANS_SC,
+            FontOverrideTarget.MISANS_TC,
+            FontOverrideTarget.MISANS_JP,
+            FontOverrideTarget.MISANS_KR,
+        ),
     ),
     FULL_MISANS(
         "全联动含拉丁",
@@ -50,6 +61,7 @@ enum class OverrideTargetPreset(
             FontOverrideTarget.MISANS_SC,
             FontOverrideTarget.MISANS_TC,
             FontOverrideTarget.MISANS_JP,
+            FontOverrideTarget.MISANS_KR,
             FontOverrideTarget.MISANS_LATIN,
         ),
     ),

@@ -464,19 +464,20 @@ class FontSchemePublisherTest {
 
         assertTrue("blockers=${result.blockers}", result.success)
         assertTrue(result.includesXmlOverlay)
-        assertEquals(6, gateway.stagedEntries.size)
+        assertEquals(7, gateway.stagedEntries.size)
         assertEquals(
             listOf(
                 HyperFontsCtlContract.TARGET_MISANS_VF,
                 HyperFontsCtlContract.TARGET_MISANS_TC_VF,
                 HyperFontsCtlContract.TARGET_MISANS_JP_VF,
+                HyperFontsCtlContract.TARGET_MISANS_KR_VF,
                 HyperFontsCtlContract.TARGET_MISANS_LATIN_VF,
                 HyperFontsCtlContract.TARGET_HYPER_FONTS_XML,
                 HyperFontsCtlContract.TARGET_HYPER_FONT_FALLBACK_XML,
             ),
             gateway.stagedEntries.map { it.target },
         )
-        gateway.stagedEntries.take(4).forEach { entry ->
+        gateway.stagedEntries.take(5).forEach { entry ->
             assertEquals(BundleEntry(entry.target, font.absolutePath, parsed.sha256), entry)
         }
         assertEquals(
@@ -484,6 +485,7 @@ class FontSchemePublisherTest {
                 HyperFontsCtlContract.TARGET_MISANS_VF,
                 HyperFontsCtlContract.TARGET_MISANS_TC_VF,
                 HyperFontsCtlContract.TARGET_MISANS_JP_VF,
+                HyperFontsCtlContract.TARGET_MISANS_KR_VF,
                 HyperFontsCtlContract.TARGET_MISANS_LATIN_VF,
             ),
             result.deployedTargets,
@@ -528,11 +530,16 @@ class FontSchemePublisherTest {
             result.deployedTargets,
         )
         assertEquals(
-            listOf(HyperFontsCtlContract.TARGET_MISANS_TC_VF, HyperFontsCtlContract.TARGET_MISANS_LATIN_VF),
+            listOf(
+                HyperFontsCtlContract.TARGET_MISANS_TC_VF,
+                HyperFontsCtlContract.TARGET_MISANS_KR_VF,
+                HyperFontsCtlContract.TARGET_MISANS_LATIN_VF,
+            ),
             result.skippedTargets,
         )
-        assertEquals(2, result.warnings.size)
+        assertEquals(3, result.warnings.size)
         assertTrue(result.warnings.any { it.contains("MiSansTCVF.ttf") })
+        assertTrue(result.warnings.any { it.contains("MiSansKoreanVF.ttf") })
         assertTrue(result.warnings.any { it.contains("MiSansLatinVF.ttf") })
         assertEquals(0, gateway.rebootCalls)
     }

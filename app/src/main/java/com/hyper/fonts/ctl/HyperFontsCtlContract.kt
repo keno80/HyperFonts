@@ -11,6 +11,7 @@ object HyperFontsCtlContract {
     const val TARGET_MISANS_VF = "system/product/fonts/MiSansVF.ttf"
     const val TARGET_MISANS_TC_VF = "system/product/fonts/MiSansTCVF.ttf"
     const val TARGET_MISANS_JP_VF = "system/product/fonts/MiSansJapaneseVF.ttf"
+    const val TARGET_MISANS_KR_VF = "system/product/fonts/MiSansKoreanVF.ttf"
     const val TARGET_MISANS_LATIN_VF = "system/product/fonts/MiSansLatinVF.ttf"
     const val TARGET_HYPER_FONTS_XML = "system/system_ext/etc/hyper_fonts.xml"
     const val TARGET_HYPER_FONT_FALLBACK_XML = "system/system_ext/etc/hyper_font_fallback.xml"
