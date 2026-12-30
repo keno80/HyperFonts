@@ -152,20 +152,89 @@ object SfntParser {
             }
         }
 
+        var unitsPerEm: Int? = null
+        tables["head"]?.let { entry ->
+            try {
+                val head = TableReader(readTable(source, entry))
+                if (head.size >= 20) {
+                    val upm = head.u16(18)
+                    if (upm > 0) unitsPerEm = upm
+                } else {
+                    warnings.add("head 表长度不足 20 字节，无法解析 unitsPerEm")
+                }
+            } catch (e: SfntParseException) {
+                warnings.add("head 表解析失败: ${e.message}")
+            }
+        }
+        if (tables["head"] == null) warnings.add("head 表缺失，无法解析 unitsPerEm")
+
+        var hheaAscender: Int? = null
+        var hheaDescender: Int? = null
+        var hheaLineGap: Int? = null
+        tables["hhea"]?.let { entry ->
+            try {
+                val hhea = TableReader(readTable(source, entry))
+                if (hhea.size >= 10) {
+                    hheaAscender = hhea.s16(4).toInt()
+                    hheaDescender = hhea.s16(6).toInt()
+                    hheaLineGap = hhea.s16(8).toInt()
+                } else {
+                    warnings.add("hhea 表长度不足 10 字节，跳过垂直度量解析")
+                }
+            } catch (e: SfntParseException) {
+                warnings.add("hhea 表解析失败: ${e.message}")
+            }
+        }
+
         var weightClass: Int? = null
         var isItalic = false
         var isBold = false
+        var os2FsSelection: Int? = null
+        var os2TypoAscender: Int? = null
+        var os2TypoDescender: Int? = null
+        var os2TypoLineGap: Int? = null
+        var os2WinAscent: Int? = null
+        var os2WinDescent: Int? = null
         tables["OS/2"]?.let { entry ->
             try {
                 val os2 = TableReader(readTable(source, entry))
                 if (os2.size >= 8) weightClass = os2.u16(4)
                 if (os2.size >= 64) {
                     val fsSelection = os2.u16(62)
+                    os2FsSelection = fsSelection
                     isBold = fsSelection and (1 shl 5) != 0
                     isItalic = fsSelection and 1 != 0
                 }
+                if (os2.size >= 74) {
+                    os2TypoAscender = os2.s16(68).toInt()
+                    os2TypoDescender = os2.s16(70).toInt()
+                    os2TypoLineGap = os2.s16(72).toInt()
+                }
+                if (os2.size >= 78) {
+                    os2WinAscent = os2.u16(74)
+                    os2WinDescent = os2.u16(76)
+                }
             } catch (e: SfntParseException) {
                 warnings.add("OS/2 表解析失败: ${e.message}")
+            }
+        }
+
+        val verticalMetrics = unitsPerEm?.let { upm ->
+            if (hheaAscender != null || os2TypoAscender != null || os2WinAscent != null || os2FsSelection != null) {
+                VerticalMetrics(
+                    unitsPerEm = upm,
+                    hheaAscender = hheaAscender,
+                    hheaDescender = hheaDescender,
+                    hheaLineGap = hheaLineGap,
+                    os2TypoAscender = os2TypoAscender,
+                    os2TypoDescender = os2TypoDescender,
+                    os2TypoLineGap = os2TypoLineGap,
+                    os2WinAscent = os2WinAscent,
+                    os2WinDescent = os2WinDescent,
+                    os2FsSelection = os2FsSelection,
+                )
+            } else {
+                null
             }
         }
 
@@ -210,6 +279,7 @@ object SfntParser {
             sampleCoverage = analyseSample(cmap),
             tableTags = tables.keys.toList(),
             warnings = warnings,
+            verticalMetrics = verticalMetrics,
         )
     }
 

@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.hyper.fonts.ctl.DeviceModuleSnapshot
 import com.hyper.fonts.data.FontLibraryRepository
 import com.hyper.fonts.data.ImportedFontRecord
+import com.hyper.fonts.instancer.MetricsCalibrationResult
 import com.hyper.fonts.instancer.StaticInstanceResult
 import com.hyper.fonts.scheme.WeightMappingConfig
 import com.hyper.fonts.sfnt.BlockCoverage
@@ -115,7 +116,7 @@ private val PREVIEW_SPECIMEN_SECTIONS = listOf(
 )
 private val PREVIEW_MODES = listOf("综合样张", "生僻字")
 private const val RARE_CHARS_PREVIEW_TEXT = "𠮷 𪚥 𠀀 龘 靐 齉 麤\nCJK 扩展 A / B · 生僻字覆盖诊断"
-private val DETAIL_TABS = listOf("粗细调节", "字符覆盖", "文件信息")
+private val DETAIL_TABS = listOf("粗细调节", "基线校准", "字符覆盖", "文件信息")
 private const val DEFAULT_PREVIEW_SIZE = 15f
 
 @Composable
@@ -136,6 +137,9 @@ fun FontPreviewScreen(
     instantiating: Boolean,
     instantiateResult: StaticInstanceResult?,
     onInstantiateStatic: (ImportedFontRecord, Int, Map<String, Float>) -> Unit,
+    calibratingMetrics: Boolean,
+    metricsCalibrationResult: MetricsCalibrationResult?,
+    onCalibrateMetrics: (ImportedFontRecord, Float) -> Unit,
     onOpenGeneratedFont: (ImportedFontRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -534,6 +538,22 @@ fun FontPreviewScreen(
 
                 1 -> {
                     item {
+                        BaselineCalibrationSection(
+                            record = record,
+                            parsed = parsedFile,
+                            face = face,
+                            previewFontFamily = previewFontFamily,
+                            calibrating = calibratingMetrics,
+                            actionBusy = actionBusy,
+                            calibrationResult = metricsCalibrationResult,
+                            onCalibrateMetrics = { shift -> onCalibrateMetrics(record, shift) },
+                            onOpenGeneratedFont = onOpenGeneratedFont,
+                        )
+                    }
+                }
+
+                2 -> {
+                    item {
                         if (face == null) {
                             Card(modifier = Modifier.sectionCard(), insideMargin = PaddingValues(16.dp)) {
                                 Text("等待字体解析…", fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
@@ -608,7 +628,7 @@ fun FontPreviewScreen(
                     }
                 }
 
-                2 -> {
+                3 -> {
                     if (parsedFile == null || face == null) {
                         item {
                             Card(modifier = Modifier.sectionCard(), insideMargin = PaddingValues(16.dp)) {
@@ -710,7 +730,7 @@ fun FontPreviewScreen(
                     Spacer(Modifier.width(10.dp))
                     TextButton(
                         text = if (record.deployable) "应用此字体" else "查看原因",
-                        onClick = { if (record.deployable) onDeploySheetOpenChange(true) else detailTab = 2 },
+                        onClick = { if (record.deployable) onDeploySheetOpenChange(true) else detailTab = 3 },
                         enabled = parsed != null,
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                     )

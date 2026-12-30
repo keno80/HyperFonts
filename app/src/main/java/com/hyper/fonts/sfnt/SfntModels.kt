@@ -86,6 +86,44 @@ data class SampleCoverage(
     val coverageRatio: Double get() = if (totalUnique > 0) supportedCount.toDouble() / totalUnique.toDouble() else 1.0
 }
 
+/** Vertical metrics parsed from `head`, `hhea` and `OS/2` tables. */
+data class VerticalMetrics(
+    val unitsPerEm: Int,
+    val hheaAscender: Int? = null,
+    val hheaDescender: Int? = null,
+    val hheaLineGap: Int? = null,
+    val os2TypoAscender: Int? = null,
+    val os2TypoDescender: Int? = null,
+    val os2TypoLineGap: Int? = null,
+    val os2WinAscent: Int? = null,
+    val os2WinDescent: Int? = null,
+    val os2FsSelection: Int? = null,
+) {
+    val useTypoMetrics: Boolean get() = os2FsSelection != null && (os2FsSelection and (1 shl 7)) != 0
+
+    val hheaLineHeight: Int?
+        get() = if (hheaAscender != null && hheaDescender != null) {
+            hheaAscender - hheaDescender
+        } else {
+            null
+        }
+
+    /** Line box midpoint relative to the baseline, expressed in em (negative means below baseline). */
+    val lineBoxCenterRatio: Float?
+        get() = if (unitsPerEm > 0 && hheaAscender != null && hheaDescender != null) {
+            (hheaAscender.toFloat() + hheaDescender.toFloat()) / 2f / unitsPerEm.toFloat()
+        } else {
+            null
+        }
+
+    val typoLineBoxCenterRatio: Float?
+        get() = if (unitsPerEm > 0 && os2TypoAscender != null && os2TypoDescender != null) {
+            (os2TypoAscender.toFloat() + os2TypoDescender.toFloat()) / 2f / unitsPerEm.toFloat()
+        } else {
+            null
+        }
+}
+
 enum class DeployabilityStatus { READY, PREVIEW_ONLY, INVALID }
 
 data class DeployabilityAssessment(
@@ -114,6 +152,7 @@ data class FontFaceInfo(
     val sampleCoverage: SampleCoverage = SampleCoverage(SfntCoverageSpec.SAMPLE_TEXT, 0, 0, emptyList()),
     val tableTags: List<String> = emptyList(),
     val warnings: List<String> = emptyList(),
+    val verticalMetrics: VerticalMetrics? = null,
 ) {
     val isVariable: Boolean get() = axes.isNotEmpty()
 }

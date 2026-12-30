@@ -107,15 +107,67 @@ internal object SyntheticFontBuilder {
         write(strings.toByteArray())
     }
 
-    /** OS/2 version 4 layout: usWeightClass at 4, fsSelection at 62. */
-    fun os2Table(weightClass: Int, fsSelection: Int, widthClass: Int = 5): ByteArray = bytes {
+    /** OS/2 version 4 layout: usWeightClass at 4, fsSelection at 62, typo at 68, win at 74. */
+    fun os2Table(
+        weightClass: Int,
+        fsSelection: Int,
+        widthClass: Int = 5,
+        typoAscender: Int = 0,
+        typoDescender: Int = 0,
+        typoLineGap: Int = 0,
+        winAscent: Int = 0,
+        winDescent: Int = 0,
+        truncateTo: Int = 96,
+    ): ByteArray = bytes {
         writeU16(4)
         writeU16(0) // xAvgCharWidth; usWeightClass is at offset 4
         writeU16(weightClass)
         writeU16(widthClass)
         repeat(54) { write(0) } // positions 8..61
         writeU16(fsSelection)
-        repeat(32) { write(0) }
+        writeU16(0) // usFirstCharIndex at 64
+        writeU16(0) // usLastCharIndex at 66
+        writeU16(typoAscender and 0xFFFF) // sTypoAscender at 68
+        writeU16(typoDescender and 0xFFFF) // sTypoDescender at 70
+        writeU16(typoLineGap and 0xFFFF) // sTypoLineGap at 72
+        writeU16(winAscent) // usWinAscent at 74
+        writeU16(winDescent) // usWinDescent at 76
+        repeat(18) { write(0) } // positions 78..95
+    }.copyOfRange(0, truncateTo.coerceIn(0, 96))
+
+    /** head table with valid unitsPerEm at offset 18 and checkSumAdjustment at offset 8. */
+    fun headTable(unitsPerEm: Int, checkSumAdjustment: Long = 0): ByteArray = bytes {
+        writeU32(0x00010000L) // version
+        writeU32(0x00010000L) // fontRevision
+        writeU32(checkSumAdjustment)
+        writeU32(0x5F0F3CF5L) // magicNumber
+        writeU16(0) // flags
+        writeU16(unitsPerEm)
+        repeat(8 + 8) { write(0) } // created, modified
+        repeat(8) { write(0) } // xMin, yMin, xMax, yMax
+        writeU16(0) // macStyle
+        writeU16(8) // lowestRecPPEM
+        writeU16(2) // fontDirectionHint
+        writeU16(0) // indexToLocFormat
+        writeU16(0) // glyphDataFormat
+    }
+
+    /** hhea table with ascender/descender/lineGap int16 fields at offsets 4/6/8. */
+    fun hheaTable(ascender: Int, descender: Int, lineGap: Int = 0): ByteArray = bytes {
+        writeU32(0x00010000L) // version
+        writeU16(ascender and 0xFFFF)
+        writeU16(descender and 0xFFFF)
+        writeU16(lineGap and 0xFFFF)
+        writeU16(0) // advanceWidthMax
+        writeU16(0) // minLeftSideBearing
+        writeU16(0) // minRightSideBearing
+        writeU16(0) // xMaxExtent
+        writeU16(1) // caretSlopeRise
+        writeU16(0) // caretSlopeRun
+        writeU16(0) // caretOffset
+        repeat(8) { write(0) } // reserved
+        writeU16(0) // metricDataFormat
+        writeU16(0) // numberOfHMetrics
     }
 
     fun fvarTable(axes: List<AxisEntry>, instances: List<InstanceEntry>): ByteArray = bytes {
@@ -197,30 +249,74 @@ internal object SyntheticFontBuilder {
         }
     }
 
-    private fun assembleSfnt(sfntVersionHex: String, tables: Map<String, ByteArray>): ByteArray = bytes {
-        require(sfntVersionHex.length == 8)
-        for (i in 0 until 4) {
-            write(((sfntVersionHex.substring(i * 2, i * 2 + 2).toInt(16)) and 0xFF))
+    private fun assembleSfnt(sfntVersionHex: String, tables: Map<String, ByteArray>): ByteArray {
+        val result = bytes {
+            require(sfntVersionHex.length == 8)
+            for (i in 0 until 4) {
+                write(((sfntVersionHex.substring(i * 2, i * 2 + 2).toInt(16)) and 0xFF))
+            }
+            val sorted = tables.toSortedMap()
+            writeU16(sorted.size)
+            writeU16(0)
+            writeU16(0)
+            writeU16(0)
+            var offset = 12 + 16 * sorted.size
+            for ((tag, data) in sorted) {
+                write(tag.take(4).padEnd(4, ' ').toByteArray(Charsets.ISO_8859_1))
+                writeU32(0)
+                writeU32(offset.toLong())
+                writeU32(data.size.toLong())
+                offset += data.size
+                while (offset % 4 != 0) offset++
+            }
+            for ((_, data) in sorted) {
+                write(data)
+                while (size() % 4 != 0) write(0)
+            }
         }
-        val sorted = tables.toSortedMap()
-        writeU16(sorted.size)
-        writeU16(0)
-        writeU16(0)
-        writeU16(0)
-        var offset = 12 + 16 * sorted.size
-        for ((tag, data) in sorted) {
-            write(tag.take(4).padEnd(4, ' ').toByteArray(Charsets.ISO_8859_1))
-            writeU32(0)
-            writeU32(offset.toLong())
-            writeU32(data.size.toLong())
-            offset += data.size
-            while (offset % 4 != 0) offset++
+        val numTables = readU16(result, 4)
+        var headAdjOffset = -1
+        for (i in 0 until numTables) {
+            val pos = 12 + 16 * i
+            val tag = String(result, pos, 4, Charsets.ISO_8859_1)
+            if (tag == "head") headAdjOffset = readU32(result, pos + 8).toInt() + 8
         }
-        for ((_, data) in sorted) {
-            write(data)
-            while (size() % 4 != 0) write(0)
+        if (headAdjOffset >= 12) writeU32At(result, headAdjOffset, 0L)
+        for (i in 0 until numTables) {
+            val pos = 12 + 16 * i
+            val tag = String(result, pos, 4, Charsets.ISO_8859_1)
+            val tableOffset = readU32(result, pos + 8).toInt()
+            val length = readU32(result, pos + 12).toInt()
+            val zeroOffset = if (tag == "head") headAdjOffset else -1
+            writeU32At(result, pos + 4, tableChecksum(result, tableOffset, length, zeroOffset))
         }
+        if (headAdjOffset >= 12) {
+            val adjustment = (0xB1B0AFBAu.toLong() - tableChecksum(result, 0, result.size)) and 0xFFFFFFFFL
+            writeU32At(result, headAdjOffset, adjustment)
+        }
+        return result
     }
+
+    internal fun tableChecksum(data: ByteArray, offset: Int, length: Int, zeroOffset: Int = -1): Long {
+        var sum = 0L
+        val end = offset + length
+        var pos = offset
+        while (pos < end) {
+            for (i in pos until pos + 4) {
+                val value = if (i >= end || (zeroOffset >= 0 && i in zeroOffset until zeroOffset + 4)) {
+                    0
+                } else {
+                    data[i].toInt() and 0xFF
+                }
+                sum = (sum + (value.toLong() shl (24 - 8 * (i - pos)))) and 0xFFFFFFFFL
+            }
+            pos += 4
+        }
+        return sum
+    }
+
+    private fun readU16(data: ByteArray, pos: Int): Int =
+        ((data[pos].toInt() and 0xFF) shl 8) or (data[pos + 1].toInt() and 0xFF)
 
     private fun patchTableOffsets(singleFace: ByteArray, delta: Long): ByteArray {
         val result = singleFace.copyOf()

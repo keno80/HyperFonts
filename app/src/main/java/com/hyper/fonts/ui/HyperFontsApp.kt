@@ -26,7 +26,10 @@ import com.hyper.fonts.data.ImportFontResult
 import com.hyper.fonts.data.ImportInspectionResult
 import com.hyper.fonts.data.ImportedFontRecord
 import com.hyper.fonts.data.ZipFontEntry
+import com.hyper.fonts.instancer.MetricsCalibrationRequest
+import com.hyper.fonts.instancer.MetricsCalibrationResult
 import com.hyper.fonts.instancer.OnDeviceFontInstancer
+import com.hyper.fonts.instancer.OnDeviceMetricsCalibrator
 import com.hyper.fonts.instancer.StaticInstanceRequest
 import com.hyper.fonts.instancer.StaticInstanceResult
 import com.hyper.fonts.scheme.FontSchemePublisher
@@ -79,6 +82,9 @@ fun HyperFontsApp() {
     val fontInstancer = remember(repository, instancerWorkDir) {
         OnDeviceFontInstancer(store = repository.store, workDir = instancerWorkDir)
     }
+    val metricsCalibrator = remember(repository, appContext) {
+        OnDeviceMetricsCalibrator(store = repository.store, workDir = File(appContext.cacheDir, "metrics_work"))
+    }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -90,6 +96,8 @@ fun HyperFontsApp() {
     var deploySheetOpen by remember { mutableStateOf(false) }
     var instantiating by remember { mutableStateOf(false) }
     var instantiateResult by remember { mutableStateOf<StaticInstanceResult?>(null) }
+    var calibratingMetrics by remember { mutableStateOf(false) }
+    var metricsCalibrationResult by remember { mutableStateOf<MetricsCalibrationResult?>(null) }
 
     var fonts by remember { mutableStateOf(emptyList<ImportedFontRecord>()) }
     var importing by remember { mutableStateOf(false) }
@@ -315,9 +323,41 @@ fun HyperFontsApp() {
         }
     }
 
+    // Purely on-device vertical metrics calibration: no Root access and no reboot.
+    fun onCalibrateMetrics(record: ImportedFontRecord, shiftEmPercent: Float) {
+        if (calibratingMetrics || actionBusy) return
+        calibratingMetrics = true
+        metricsCalibrationResult = null
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        metricsCalibrator.calibrateAndImport(
+                            MetricsCalibrationRequest(
+                                sourceFile = repository.store.fontFileFor(record),
+                                originalDisplayName = record.originalDisplayName,
+                                shiftEmPercent = shiftEmPercent,
+                            ),
+                        )
+                    }.getOrElse { error ->
+                        MetricsCalibrationResult(
+                            success = false,
+                            errorMessage = "设备端基线校准异常：${error.message ?: "未知错误"}",
+                        )
+                    }
+                }
+                refreshFonts()
+                metricsCalibrationResult = result
+            } finally {
+                calibratingMetrics = false
+            }
+        }
+    }
+
     fun onOpenGeneratedFont(record: ImportedFontRecord) {
         actionFeedback = null
         instantiateResult = null
+        metricsCalibrationResult = null
         previewRecord = record
     }
 
@@ -412,11 +452,13 @@ fun HyperFontsApp() {
 
     LaunchedEffect(previewRecord?.id) {
         deploySheetOpen = false
+        metricsCalibrationResult = null
     }
 
     BackHandler(enabled = previewRecord != null) {
         actionFeedback = null
         instantiateResult = null
+        metricsCalibrationResult = null
         previewRecord = null
     }
 
@@ -441,6 +483,7 @@ fun HyperFontsApp() {
                             IconButton(onClick = {
                                 actionFeedback = null
                                 instantiateResult = null
+                                metricsCalibrationResult = null
                                 previewRecord = null
                             }) {
                                 Icon(MiuixIcons.Back, contentDescription = "返回字体库")
@@ -520,6 +563,9 @@ fun HyperFontsApp() {
                     instantiating = instantiating,
                     instantiateResult = instantiateResult,
                     onInstantiateStatic = ::onInstantiateStatic,
+                    calibratingMetrics = calibratingMetrics,
+                    metricsCalibrationResult = metricsCalibrationResult,
+                    onCalibrateMetrics = ::onCalibrateMetrics,
                     onOpenGeneratedFont = ::onOpenGeneratedFont,
                     modifier = Modifier.padding(innerPadding),
                 )
@@ -535,6 +581,7 @@ fun HyperFontsApp() {
                         onFontClick = { record ->
                             actionFeedback = null
                             instantiateResult = null
+                            metricsCalibrationResult = null
                             searchOpen = false
                             previewRecord = record
                         },
