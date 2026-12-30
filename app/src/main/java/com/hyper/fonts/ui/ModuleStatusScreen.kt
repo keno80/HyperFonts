@@ -124,6 +124,9 @@ fun ModuleStatusScreen(
     val last = status?.lastVerifiedReleaseId
     val hasLast = !last.isNullOrBlank() && last != "none"
     val health = healthStateOf(snapshot, loading)
+    val softSummaryColors = BasicComponentDefaults.summaryColor(
+        color = mutedSummaryColor(MiuixTheme.colorScheme.onSurfaceVariantSummary),
+    )
     val pending = status?.hasPending == true
     val ready = snapshot?.readyForSwitch() == true
     val showActions = !loading && (pending || !ready || status?.hasBootPromoted == true)
@@ -189,15 +192,19 @@ fun ModuleStatusScreen(
                 ArrowPreference(title = "检查新字体是否生效",
                     summary = lastVerifyResult?.let { "上次检查：${it.userSummary()}" }
                         ?: "重启手机后点这里，确认新字体已正常显示",
+                    summaryColor = softSummaryColors,
                     enabled = enabled && !pending, onClick = onVerifyAfterReboot)
                 ArrowPreference(title = "重新记录系统状态",
                     summary = "系统升级或切回默认字体后点这里更新记录",
+                    summaryColor = softSummaryColors,
                     enabled = enabled, onClick = onRecordBaseline)
                 ArrowPreference(title = "退回上次正常使用的字体",
                     summary = if (hasLast) "回到上一次成功生效的字体，重启后生效" else "暂无可用备份",
+                    summaryColor = softSummaryColors,
                     enabled = enabled && hasLast, onClick = { confirmingRollback = RollbackConfirmation.LAST_VERIFIED })
                 ArrowPreference(title = "恢复系统默认字体",
                     summary = "移除自定义字体，还原小米自带字体，重启后生效",
+                    summaryColor = softSummaryColors,
                     enabled = enabled, onClick = { confirmingRollback = RollbackConfirmation.EMPTY })
             }
         }
@@ -545,7 +552,7 @@ private fun InfoRow(
         title = title,
         summary = value,
         summaryColor = BasicComponentDefaults.summaryColor(
-            color = if (highlight) colors.error else colors.onSurfaceVariantSummary,
+            color = if (highlight) colors.error else mutedSummaryColor(colors.onSurfaceVariantSummary),
         ),
         startAction = {
             Icon(
@@ -560,6 +567,10 @@ private fun InfoRow(
         insideMargin = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
     )
 }
+
+/** Scale the existing alpha instead of replacing it: Miuix summary colors are already translucent. */
+internal fun mutedSummaryColor(base: Color): Color =
+    base.copy(alpha = (base.alpha * 0.62f).coerceIn(0.32f, 0.72f))
 
 @Composable
 private fun PreferenceGroup(content: @Composable () -> Unit) {
