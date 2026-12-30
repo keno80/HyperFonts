@@ -1,11 +1,76 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Simple "H" glyph, centered inside the 72dp safe zone -->
+
+    <!-- Soft vector shadow beneath the glyph (no filter dependency) -->
     <path
-        android:fillColor="#FFE8ECF2"
-        android:pathData="M34,34h9v14h22V34h9v40h-9V57H43v17h-9z" />
+        android:fillColor="#2A082256"
+        android:pathData="M31,39.7A6.5,6.5 0 0 1 44,39.7L44,72.7A6.5,6.5 0 0 1 31,72.7Z M71,36.2A3,3 0 0 1 77,36.2L77,76.2A3,3 0 0 1 71,76.2Z M43,53.2h30v6h-30Z M51.5,56.2a6,6 0 0 1 12,0a6,6 0 0 1 -12,0Z" />
+
+    <!-- Crossbar: typographic fine-tuning rail, ends embedded inside the stems -->
+    <path android:pathData="M43,51h30v6h-30Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="43"
+                android:startY="51"
+                android:endX="73"
+                android:endY="57">
+                <item android:offset="0" android:color="#FFE4F0FF" />
+                <item android:offset="1" android:color="#FFB4D2FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Fine recessed groove, strictly between the inner edges of both stems -->
+    <path
+        android:pathData="M45,54h25"
+        android:strokeColor="#33154BD1"
+        android:strokeWidth="1"
+        android:strokeLineCap="round" />
+
+    <!-- Left stem: bold weight, full rounded capsule -->
+    <path android:pathData="M31,37.5A6.5,6.5 0 0 1 44,37.5L44,70.5A6.5,6.5 0 0 1 31,70.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="31"
+                android:startY="31"
+                android:endX="44"
+                android:endY="77">
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="0.55" android:color="#FFF7FBFF" />
+                <item android:offset="1" android:color="#FFE9F2FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Right stem: light weight, slender rounded capsule -->
+    <path android:pathData="M71,34A3,3 0 0 1 77,34L77,74A3,3 0 0 1 71,74Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="71"
+                android:startY="31"
+                android:endX="77"
+                android:endY="77">
+                <item android:offset="0" android:color="#FFEAF3FF" />
+                <item android:offset="1" android:color="#FFCBE0FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Deep cobalt separation ring around the slider bead -->
+    <path
+        android:fillColor="#660D35A8"
+        android:pathData="M50,54a7.5,7.5 0 0 1 15,0a7.5,7.5 0 0 1 -15,0Z" />
+
+    <!-- Centered white slider bead -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M51.5,54a6,6 0 0 1 12,0a6,6 0 0 1 -12,0Z" />
 </vector>
