@@ -12,9 +12,9 @@
 | M3 | 方案发布与恢复：独立暂存、完整校验、字重映射、重启生效与系统字体恢复 | 已完成 |
 | M4 | 稳定性验收：异常处理、配置指纹变化复扫、完整真机验证与发布准备 | 已完成 |
 | v0.2.0 | 客户端迭代：兼容通道识别、字重策略 UI 对齐 M4 实证、生效高亮与手动重启入口 | 已完成 |
-| v0.3.0 | 客户端迭代：设备端 HarfBuzz `hb-subset` 静态化引擎、强校验与去重导入闭环、预览页一键静态化与部署跳转 | 已完成（离线验收；待真机端到端静态化实测） |
-| UI 改版 + ZIP 导入增量（客户端源码仍为 v0.3.0） | Miuix `0.9.4` 规范界面重构、字体库体验优化、模块状态通俗化与 ZIP 多字体单选提取导入 | 已完成（离线验收；设备端静态化仍待真机端到端实测） |
-| 垂直基线校准 + 多目标联动覆盖增量（客户端源码仍为 v0.3.0，模块仍为 v0.1.0） | 可选 `hhea`/`OS/2` 垂直度量校准与实时预览、多目标 `MiSans*VF.ttf` 联动覆盖策略 | 已完成（离线代码与构建验收；待真机端到端实测） |
+| v0.3.0 | 客户端迭代：设备端 HarfBuzz `hb-subset` 静态化引擎、强校验与去重导入闭环、预览页一键静态化与部署跳转 | 已完成（离线验收与真机端到端实测通过） |
+| UI 改版 + ZIP 导入增量（客户端源码仍为 v0.3.0） | Miuix `0.9.4` 规范界面重构、字体库体验优化、模块状态通俗化与 ZIP 多字体单选提取导入 | 已完成（离线验收与真机端到端实测通过） |
+| 垂直基线校准 + 多目标联动覆盖增量（客户端源码仍为 v0.3.0，模块仍为 v0.1.0） | 可选 `hhea`/`OS/2` 垂直度量校准与 `glyf` 自动诊断、多目标 `MiSans*VF.ttf` 联动覆盖策略 | 已完成（离线验收与真机端到端实测通过） |
 
 ## M0 已完成 · 仓库骨架与真机只读探测
 
@@ -87,7 +87,7 @@
 
 - **全量离线验收**：共 139 项单测全部通过（`probe/` 28、`tools/` 8、`module/` 26、`:app:testDebugUnitTest` 77，无失败/错误/跳过）；`:app:assembleDebug` 与 `:app:assembleRelease`（含 R8 混淆、资源压缩与 `lintVitalRelease`）构建通过。
 
-## v0.3.0 客户端迭代（已完成离线验收，待真机端到端静态化实测）
+## v0.3.0 客户端迭代（已完成离线验收与真机端到端静态化实测）
 
 客户端版本升级至 `v0.3.0`（`versionCode=3`），模块保持 `v0.1.0`（`versionCode=4`）未改动。本轮仅迭代客户端设备端静态化能力与引导，不变更发布契约与挂载策略。
 
@@ -98,11 +98,11 @@
 - **全量离线验收**：共 155 项单测全部通过（`probe/` 28、`tools/` 8、`module/` 26、`:app:testDebugUnitTest` 93，无失败/错误/跳过）；`:app:assembleDebug` 与 `:app:assembleRelease`（含 R8 混淆、资源压缩与 `lintVitalRelease`）构建成功。
   - Debug APK `45,390,271` B（`lib/arm64-v8a/libhyperfonts_instancer.so` `3,859,400` B）；Release APK `5,078,925` B（`lib/arm64-v8a/libhyperfonts_instancer.so` `2,514,216` B）；仅 `arm64-v8a` ABI，除客户端自身静态化 `.so` 外仅有 Compose 依赖 `libandroidx.graphics.path.so`（`9,952` B）。
   - 对 Release APK 解出的 `libhyperfonts_instancer.so` 用 NDK `llvm-readelf -l` 复核：4 个 `LOAD` 段 `Align` 均为 `0x4000`（16KB）；`--dyn-syms` 中 `Java_com_hyper_fonts_instancer_NativeFontInstancer_nativeInstantiate` 与 `..._nativeHarfBuzzVersion` 导出完好；R8 `mapping.txt` 中 `com.hyper.fonts.instancer.NativeFontInstancer` 未改名，Release DEX 中两个 `native` 方法名与签名完好。
-- **真机状态**：**待真机端到端静态化实测**（设备端生成、导入、覆盖与重启生效尚未在小米 17 Pro Max 上验证）。
+- **真机状态**：**已在小米 17 Pro Max 完成端到端静态化实测并通过**，详见下文「小米 17 Pro Max 端到端真机实测结论」。
 
-## UI 改版与 ZIP 多字体导入增量（客户端源码仍为 v0.3.0，已完成离线验收）
+## UI 改版与 ZIP 多字体导入增量（客户端源码仍为 v0.3.0，已完成真机端到端实测）
 
-客户端源码仍为 `v0.3.0`（`versionCode=3`），模块保持 `v0.1.0`（`versionCode=4`）未改动。本轮仅迭代客户端界面与 ZIP 导入能力，不变更发布契约、挂载策略与自动重启红线；`v0.3.0` 设备端 `hb-subset` 静态化仍待真机端到端实测。
+客户端源码仍为 `v0.3.0`（`versionCode=3`），模块保持 `v0.1.0`（`versionCode=4`）未改动。本轮仅迭代客户端界面与 ZIP 导入能力，不变更发布契约、挂载策略与自动重启红线；`v0.3.0` 设备端 `hb-subset` 静态化已完成真机端到端实测。
 
 1. **Miuix `0.9.4` 规范界面重构**：统一 `12.dp` 卡片外边距 / `16.dp` 内边距 / `28.dp` 标题对齐线；主 Tab 使用 `MiuixScrollBehavior` 折叠大标题，二级页改用 `SmallTopAppBar`；原生居中悬浮底栏（`FloatingNavigationBar`）替代普通底部导航；`WindowBottomSheet` 内边距收紧至 `16.dp`；补充 `UiComponents.kt` 统一卡片、标签与重启二次确认弹窗样式。
 2. **字体库体验优化**：激活/正在使用字体稳定置顶；卡片标题、样字与元信息直接按该字体自身样式渲染；移除卡片右箭头与底部 FAB，将 `+` 导入与搜索并排置于顶栏；导入/删除仅在失败时提示，成功静默刷新。
@@ -112,7 +112,7 @@
 - **全量离线验收**：共 170 项单测全部通过（`probe/` 28、`tools/` 8、`module/` 26、`:app:testDebugUnitTest` 108，无失败/错误/跳过）；`:app:assembleDebug` 与 `:app:assembleRelease`（含 R8 混淆、资源压缩与 `lintVitalRelease`）构建成功。
   - Debug APK `46,000,727` B；Release APK `5,341,217` B；Release `lib/arm64-v8a/libhyperfonts_instancer.so` `2,514,216` B，仅 `arm64-v8a` ABI，除客户端自身静态化 `.so` 外仅有 Compose 依赖 `libandroidx.graphics.path.so`。
   - 对 Release APK 解出的 `.so` 用 NDK `llvm-readelf -l` 复核：4 个 `LOAD` 段 `Align` 均为 `0x4000`（16KB）；`--dyn-syms` 中 `Java_com_hyper_fonts_instancer_NativeFontInstancer_nativeInstantiate` 与 `..._nativeHarfBuzzVersion` 导出完好；R8 `mapping.txt` 中 `com.hyper.fonts.instancer.NativeFontInstancer` 未改名。
-- **真机状态**：本轮 UI 与 ZIP 导入仅完成离线验收；`v0.3.0` 设备端 `hb-subset` 静态化仍待真机端到端实测。
+- **真机状态**：本轮 UI 改版与 `v0.3.0` 设备端 `hb-subset` 静态化已在小米 17 Pro Max 完成端到端实测，详见下文「小米 17 Pro Max 端到端真机实测结论」。
 
 ## 本轮客户端 UI 三项重构增量（客户端源码仍为 v0.3.0，模块仍为 v0.1.0）
 
@@ -127,18 +127,31 @@
 - **真机 UI 精调与实测发现**：
   - 已在小米 17 Pro Max 覆盖安装最新 Debug APK 并完成真机目视验收：移除首页激活卡片绿框、改用 Miuix 原生 `Card(PressFeedbackType.Sink)`，大标题与右侧胶囊/删除按钮对齐并将「类型·大小·文件名」移至标题正下方、去除「可直接应用」标签；修复 `Scaffold` + `FloatingNavigationBar` `contentPadding` 透传与 `overScrollVertical()`，彻底消除悬浮岛底部空白裁切；启动/刷新检测到 `boot_promoted` 时后台自动静默执行 `verifyAfterReboot()`，消除每次换字体重启后的手动核验提示；模块状态页 Hero 卡改为淡彩底深色字 + 粗描边圆圈图标，下方改用 Miuix 原生 `BasicComponent` 拆分为「模块与权限」+「方案备份与检查」两张卡片，去除与 Hero 卡重复项。
   - **真机排查新发现两项待优化点（纳入下一阶段）**：① 部分第三方打包字体因自身 `hhea`/`OS/2` 垂直度量与字形轮廓中心偏低（实测较原版 `MiSansVF.ttf` 低约 43 UPM ≈ 4.3% em），在状态栏/胶囊等控件中视觉下沉，可评估增加可选「垂直基线/度量校准」；② Google Play / Instagram 等应用自带私有西文字体或静态字体触发 CJK 回退时，因仅单文件覆盖 `MiSansVF.ttf`，回退链会被未覆盖的 `MiSansJapaneseVF.ttf` / `MiSansTCVF.ttf` / `NotoSansCJK-Regular.ttc` 截胡，导致同句简繁字粗细混杂，可评估扩展安全可控的「多目标联动覆盖」。
-  - `v0.3.0` 设备端 `hb-subset` 静态化仍待真机端到端实测。
+  - 该阶段提出的两项待优化点（垂直基线校准、多目标联动覆盖）已于后续增量落地并完成真机实测；`v0.3.0` 设备端 `hb-subset` 静态化亦已完成真机端到端实测。
 
 ## 垂直基线校准与多目标联动覆盖增量（客户端源码仍为 v0.3.0，模块仍为 v0.1.0）
 
-客户端源码仍为 `v0.3.0`（`versionCode=3`），模块保持 `v0.1.0`（`versionCode=4`）未改动；本轮仅迭代客户端能力，不变更发布契约、挂载策略与绝不自动重启红线。`v0.3.0` 设备端 `hb-subset` 静态化仍待真机端到端实测。
+客户端源码仍为 `v0.3.0`（`versionCode=3`），模块保持 `v0.1.0`（`versionCode=4`）未改动；本轮仅迭代客户端能力，不变更发布契约、挂载策略与绝不自动重启红线。`v0.3.0` 设备端 `hb-subset` 静态化已完成真机端到端实测。
 
 1. **垂直基线/度量校准**（`3f19fdb`）：新增纯 Kotlin `VerticalMetricsRewriter`，对单字面 TTF 的 `hhea` / `OS/2` 垂直度量（`ascender`、`descender`、`typo`/`win` 字段及 `head.checkSumAdjustment`）做 ±15% em 原位修补，`glyf` / `gvar` / hinting 等其余表逐字节复制，静态与可变 TTF 均支持且无需实例化、不改动源文件；`SfntParser` / `SfntModels` 扩展 `VerticalMetrics` 与无关表校验和兼容；`OnDeviceMetricsCalibrator` 在普通应用私有目录完成离线校准、强校验与按原字体 + 校准量去重导入闭环；字体详情页新增「基线校准」Tab（`BaselineCalibrationSection`），配合状态栏/胶囊实时预览直观核对下沉修正效果。
-2. **多目标 `MiSans*VF.ttf` 联动覆盖**（`69d35c1`）：复用现有 `v0.1.0` 模块 `stage-bundle`，不触碰 `.ttc`，不新增系统字体文件；`OverrideTargetPolicy` 定义 4 个白名单目标（`MiSansVF.ttf`、`MiSansTCVF.ttf`、`MiSansJapaneseVF.ttf`、`MiSansLatinVF.ttf`）与 3 档预设「仅主字体 / 简繁日联动（推荐） / 全联动含拉丁」，按设备只读存在性检查自动跳过缺失目标并提示；`FontSchemePublisher` 按解析后的目标集合构造 bundle 并返回 `deployedTargets` / `skippedTargets`，部署抽屉新增「覆盖范围」选择器。
+2. **多目标 `MiSans*VF.ttf` 联动覆盖**（`69d35c1`，真机驱动补齐 `b2fa772`）：复用现有 `v0.1.0` 模块 `stage-bundle`，不触碰 `.ttc`，不新增系统字体文件；`OverrideTargetPolicy` 定义 5 个白名单目标（`MiSansVF.ttf`、`MiSansTCVF.ttf`、`MiSansJapaneseVF.ttf`、`MiSansKoreanVF.ttf`、`MiSansLatinVF.ttf`）与 3 档预设「仅主字体 / 简繁日韩联动（推荐，4 目标） / 全联动含拉丁（5 目标）」，按设备只读存在性检查自动跳过缺失目标并提示；`FontSchemePublisher` 按解析后的目标集合构造 bundle 并返回 `deployedTargets` / `skippedTargets`，部署抽屉新增「覆盖范围」选择器。
 
 - **全量离线验收（实际运行结果）**：共执行 198 项单测，197 项通过、1 项失败（`probe/` 28 项全部通过、`tools/` 8 项全部通过、`module/` 26 项中 25 项通过、`:app:testDebugUnitTest` 136 项全部通过，0 错误、0 跳过）。失败项为 `module/test_module.py` 的 `test_template_files_use_lf`：Windows 检出启用 `core.autocrlf=true`，`git ls-files --eol` 核实 `module/template/bin/hyperfonts-ctl` 为 `i/lf w/crlf`，工作区检出 CRLF 触发断言，属检出环境行尾转换问题而非本轮变更引入；按约束未改动 `module/` 或 Git 配置。
 - **构建验收**：`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --console=plain` 成功（含 R8 混淆、资源压缩与 `lintVitalRelease`）；`app/build/outputs/apk/debug/app-debug.apk` `46,373,315` B；`app/build/outputs/apk/release/app-release-unsigned.apk` `5,439,521` B。
-- **真机状态**：两项新能力仅完成离线代码与构建验收，**待真机端到端实测**（垂直度量校准后的状态栏/胶囊实际显示效果、多目标联动覆盖在跨应用回退场景下的生效与重启核验均尚未在小米 17 Pro Max 上验证）；`v0.3.0` 设备端 `hb-subset` 静态化仍待真机端到端实测。
+
+### 小米 17 Pro Max 端到端真机实测结论（脱敏）
+
+- **v0.3.0 设备端 HarfBuzz `hb-subset` 静态化真机闭环通过**：通过 SAF 导入出厂可变字体（`19.2 MB`，`20,093,424 B`），选择 `Light (wght=250)`，ARM64 16KB 对齐 `libhyperfonts_instancer.so` 无 Root 离线静态化生成 `8.6 MB`（`8,977,968 B`、`TTF · READY`）单字面静态字体；强校验导入、重复生成去重提示、一键跳转详情页验证 `fvar` 移除与细字重渲染全部通过。
+- **多目标 `MiSans*VF.ttf` 联动覆盖真机实证与 `MiSansKoreanVF.ttf` 补齐（`b2fa772`）**：
+  - 普通应用沙盒确认 `/product/fonts/MiSans*.ttf` 全部非 Root 可读，无 SELinux 阻断。
+  - 实测仅覆盖 `MiSansVF` / `MiSansTCVF` / `MiSansJapaneseVF` 3 目标时，Google Play 与 Instagram 仍出现同句汉字粗细混杂；经 `/proc/<pid>/maps` 与 `hyper_font_fallback.xml` 实证，`<family lang="ko">` 对应的 `/product/fonts/MiSansKoreanVF.ttf` 排在 `zh-Hant` 之前并截胡中韩共用汉字。
+  - 客户端将 `MiSansKoreanVF.ttf` 纳入白名单与「简繁日韩联动（推荐）」4 目标及「全联动含拉丁」5 目标（复用现有 `v0.1.0` 模块，未改动 `module/`）；重装并重启后 `hyperfonts-ctl verify = VERIFIED`，自动静默核验通过，非 Root 核对 4 目标 SHA-256 全部命中、`MiSansLatinVF.ttf` 保持出厂；Google Play 与 Instagram 实拍确认汉字粗细 100% 统一。
+- **垂直基线校准真机像素级实测与 `glyf` 轮廓自动诊断（`f3013f5`）**：
+  - 初次对原版第三方字体盲选 `+4.3%` 后，经 5x 放大像素测量发现电池百分比数字（上 `6px` / 下 `10px`）与蓝色「正在使用」胶囊（上 `12px` / 下 `16px`）均偏上 `4px`；离线 `glyf` 分析证实单字体控件居中取决于 `hhea 行框中心 − 字体自身 glyf 轮廓中心`，而非与 `MiSansVF` 行框中心的绝对差。
+  - 升级 `SfntParser` 对 `glyf` 仅按 10 字节头随机采样常用汉字与数字几何中心，计算偏移与综合推荐值取代误导性硬编码 `+4.3%` 预设；对原版字体自动推荐 `-2.0%`（下移 `20 UPM`）校准并重启生效后，5x 像素复核电池数字（上 `8px` / 下 `8px`）与蓝色「正在使用」胶囊（上 `14px` / 下 `14px`）均实现 `0px` 绝对居中，新校准产物自动诊断为「已基本居中，通常无需校准」。
+  - 实证边界：HyperOS 4 SystemUI 左侧状态栏时钟字体样式与字重随覆盖字体改变，但垂直位置在 `63 UPM`（`+4.3%` → `-2.0%`）跨度下零位移，表明其不响应 `hhea`/`OS/2` 垂直度量修补。
+- **真机 UI 细节修复（`f3013f5`）**：详情页 4 个 Tab 精简为「`粗细 / 基线 / 覆盖 / 信息`」消除省略号截断；新增 `detailTitleOf` 区分派生字体（校准/静态化）在详情页标题栏与部署确认页中的显示名，真机复核通过。
+- **最终全量离线验收数据**：共执行 202 项单测，201 项通过、1 项失败（`probe/` 28 项全部通过、`tools/` 8 项全部通过、`module/` 26 项中 25 项通过、`:app:testDebugUnitTest` 140 项全部通过，0 错误、0 跳过）。失败项为 `module/test_module.py` 的 `test_template_files_use_lf`：Windows 检出启用 `core.autocrlf=true`，`git ls-files --eol` 核实 `module/template/bin/hyperfonts-ctl` 为 `i/lf w/crlf`，工作区 CRLF 触发断言，属检出环境行尾转换问题而非本轮变更引入；按约束未改动 `module/` 或 Git 配置。`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --console=plain` 构建成功（含 R8 混淆、资源压缩与 `lintVitalRelease`）；`app/build/outputs/apk/debug/app-debug.apk` `46,378,447` B，`app/build/outputs/apk/release/app-release-unsigned.apk` `5,455,905` B。
 
 ## 已完成决策
 
@@ -156,10 +169,10 @@
 - M4 字重与覆盖优先级：保留滑块联动用可变 TTF 单文件覆盖，锁定字重用离线 `instantiate` 静态化后单文件覆盖；主题管理器字体覆盖高于 VFS，需由 `preflight` 阻断发布。
 - v0.2.0 客户端交付：仅升级客户端至 `v0.2.0`（`versionCode=2`），模块仍为 `v0.1.0`（`versionCode=4`）；全量离线验收 139 项单测与 Debug/Release 构建全部通过，绝不自动重启。
 - v0.3.0 设备端静态化：固定 NDK r28c（`28.2.13676358`）、CMake `3.22.1` 与 SHA-256 校验的 HarfBuzz `15.2.0` `hb-subset`（仅 `arm64-v8a`、16KB 对齐），在普通应用私有目录离线静态化并强校验后去重导入，无需 Root；开发机 `tools/font_inspector.py instantiate` 保留为高级折叠项；模块仍为 `v0.1.0`（`versionCode=4`），绝不自动重启。
-- v0.3.0 验收边界：155 项全量离线单测与 Debug/Release 构建（含 `.so` 16KB 对齐与 JNI/R8 复核）全部通过；**待真机端到端静态化实测**，未宣称真机验收完成。
+- v0.3.0 验收边界：155 项全量离线单测与 Debug/Release 构建（含 `.so` 16KB 对齐与 JNI/R8 复核）全部通过；已在小米 17 Pro Max 完成端到端真机实测（SAF 导入 `20,093,424 B` 出厂可变字体 → `wght=250` 无 Root 静态化生成 `8,977,968 B` 单字面静态字体 → 强校验导入、去重提示、一键跳转与 `fvar` 移除/细字重渲染复核通过）。
 - UI 改版与 ZIP 导入交互决策：启动后台静默一次性环境检查并缓存，后续应用字体直接复用缓存；详情保存方案成功后自动收起抽屉并弹出重启二次确认弹窗，绝不自动重启；ZIP 导入仅做安全单选提取，不自动部署。
-- 垂直基线校准决策（`3f19fdb`）：仅做单字面 TTF 的 `hhea`/`OS/2` 垂直度量可选修补（±15% em），其余表逐字节复制且源文件只读；校准产物在普通应用私有目录强校验后去重导入，不触碰系统分区与 Root；离线代码与构建验收完成，**待真机端到端实测**。
-- 多目标联动覆盖决策（`69d35c1`）：复用 `v0.1.0` 模块 `stage-bundle` 白名单目标，不触碰 `.ttc`、不创建新系统字体文件；按设备只读存在性解析「仅主字体 / 简繁日联动（推荐） / 全联动含拉丁」3 档预设，缺失目标自动跳过并告警，绝不自动重启；离线代码与构建验收完成，**待真机端到端实测**。
+- 垂直基线校准决策（`3f19fdb`，真机驱动升级 `f3013f5`）：仅做单字面 TTF 的 `hhea`/`OS/2` 垂直度量可选修补（±15% em），其余表逐字节复制且源文件只读；校准产物在普通应用私有目录强校验后去重导入，不触碰系统分区与 Root；真机像素实测证实控件居中取决于 `hhea 行框中心 − 字体自身 glyf 轮廓中心`，据此升级 `SfntParser` 按 `glyf` 10 字节头采样常用汉字与数字几何中心自动推荐校准量，取代硬编码 `+4.3%` 预设；实测 `-2.0%` 校准后状态栏电池数字与蓝色胶囊均 `0px` 绝对居中，已完成真机端到端验收。
+- 多目标联动覆盖决策（`69d35c1`，真机驱动补齐 `b2fa772`）：复用 `v0.1.0` 模块 `stage-bundle` 白名单目标，不触碰 `.ttc`、不创建新系统字体文件；真机实证 `<family lang="ko">` 的 `MiSansKoreanVF.ttf` 排在 `zh-Hant` 之前截胡中韩共用汉字，故纳入白名单并将预设调整为「仅主字体 / 简繁日韩联动（推荐，4 目标） / 全联动含拉丁（5 目标）」，按设备只读存在性解析、缺失目标自动跳过并告警，绝不自动重启；实测 `verify = VERIFIED` 且 Google Play / Instagram 汉字粗细 100% 统一，已完成真机端到端验收。
 
 ## 待办清单
 
@@ -193,6 +206,6 @@
 - [x] v0.2.0 客户端迭代与全量离线验收：客户端升级 `v0.2.0`（`versionCode=2`），兼容通道/只读状态识别、字重策略 UI 对齐 M4 实证、字体库生效高亮与二次确认手动重启入口；139 项离线单测（`probe/` 28 + `tools/` 8 + `module/` 26 + `:app:testDebugUnitTest` 77）及 Debug/Release 构建全部通过。
 - [x] v0.3.0 客户端迭代与全量离线验收：客户端升级 `v0.3.0`（`versionCode=3`），设备端 HarfBuzz `hb-subset` 静态化引擎、强校验与去重导入闭环、预览页一键静态化与部署跳转 UI；155 项离线单测（`probe/` 28 + `tools/` 8 + `module/` 26 + `:app:testDebugUnitTest` 93）及 Debug/Release 构建（含 `.so` 16KB 对齐与 JNI/R8 复核）全部通过。
 - [x] UI 改版与 ZIP 多字体导入增量与全量离线验收：客户端源码仍为 v0.3.0、模块仍为 v0.1.0（`versionCode=4`），Miuix `0.9.4` 界面重构、字体库体验优化、模块状态通俗化与 ZIP 安全单选提取导入；170 项离线单测（`probe/` 28 + `tools/` 8 + `module/` 26 + `:app:testDebugUnitTest` 108）及 Debug/Release 构建（含 `.so` 16KB 对齐与 JNI/R8 复核）全部通过。
-- [ ] v0.3.0 真机端到端静态化实测：在小米 17 Pro Max 上验证设备端静态化生成、强校验导入、一键跳转部署与重启生效（当前未完成，不得提前宣称真机验收）。
-- [x] 字体垂直基线/度量校准（`3f19fdb`，离线代码与构建验收完成，待真机端到端实测）：针对第三方字体 `hhea`/`OS/2` 垂直度量偏低导致状态栏/胶囊字形下沉问题，实现纯 Kotlin 可选垂直度量校准器、强校验去重导入闭环与详情页「基线校准」Tab；198 项全量单测中 197 项通过（仅 `module/` CRLF 检出环境问题失败 1 项）、Debug/Release 构建通过；**真机端到端实测尚未完成，不得提前宣称真机验收**。
-- [x] 多目标字体联动覆盖（`69d35c1`，离线代码与构建验收完成，待真机端到端实测）：针对 Google Play / Instagram 等应用在单文件覆盖 `MiSansVF.ttf` 下因 CJK/拉丁回退命中 `MiSansTCVF` / `MiSansJapaneseVF` / `MiSansLatinVF` 导致部分字未覆盖或同句粗细混杂问题，在安全白名单与复用 `stage-bundle` 前提下实现 3 档联动覆盖策略与部署抽屉「覆盖范围」选择器；**真机端到端实测尚未完成，不得提前宣称真机验收**。
+- [x] v0.3.0 真机端到端静态化实测：在小米 17 Pro Max 上验证设备端静态化生成（出厂可变字体 `20,093,424 B` → `wght=250` 静态字体 `8,977,968 B`）、强校验导入、去重提示、一键跳转部署与 `fvar` 移除/细字重渲染复核全部通过。
+- [x] 字体垂直基线/度量校准（`3f19fdb` + `f3013f5`，已完成真机端到端实测）：针对第三方字体垂直居中偏差实现纯 Kotlin 可选垂直度量校准器、强校验去重导入闭环、详情页「基线校准」Tab 与 `glyf` 轮廓自动诊断；实测 `-2.0%` 校准后电池数字与蓝色胶囊 `0px` 绝对居中，并确认 SystemUI 左侧时钟不响应垂直度量修补。
+- [x] 多目标字体联动覆盖（`69d35c1` + `b2fa772`，已完成真机端到端实测）：针对 Google Play / Instagram 等应用 CJK 回退截胡问题，在安全白名单与复用 `stage-bundle` 前提下补齐 `MiSansKoreanVF.ttf` 并实现「仅主字体 / 简繁日韩联动（推荐） / 全联动含拉丁」3 档策略；重启后 `verify = VERIFIED`、4 目标 SHA-256 命中、跨应用汉字粗细 100% 统一。
